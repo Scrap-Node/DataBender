@@ -9,6 +9,14 @@ message explicite.
 
 ## Lancer
 
+Toutes les commandes ci-dessous supposent d'être à la racine du dépôt :
+
+```bash
+cd /chemin/vers/DataBender   # une fois, en début de session
+```
+
+**En navigateur**, pour développer (rechargement à chaud) :
+
 ```bash
 dotnet run --project src/DataBender.App --launch-profile http
 ```
@@ -17,6 +25,24 @@ Puis ouvrir <http://localhost:5035>.
 
 > Le profil `http` est important : il met `ASPNETCORE_ENVIRONMENT=Development`,
 > sans quoi ASP.NET ne sert pas les *static web assets* (le CSS scoped renvoie 500).
+
+**En fenêtre native macOS**, sans navigateur — c'est le même moteur (Blazor
+Server) hébergé dans une fenêtre WKWebView plutôt que dans Safari/Chrome :
+
+```bash
+dotnet publish src/DataBender.Desktop -c Release -r osx-arm64 --self-contained
+open src/DataBender.Desktop/bin/Release/net9.0/osx-arm64/publish/DataBender.app
+```
+
+(`osx-x64` pour un Mac Intel.) Une seule commande : `dotnet publish` assemble
+aussi le `.app` automatiquement (cible MSBuild `BuildMacAppBundle`, voir la
+section *App macOS* plus bas) — pas d'étape manuelle.
+
+> **Premier lancement** : macOS affichera probablement *« développeur non
+> identifié »*, l'app n'étant pas signée par un compte Apple Developer.
+> Clic droit → *Ouvrir* (une seule fois), ou *Réglages Système → Confidentialité
+> et sécurité → Ouvrir quand même*. C'est le comportement normal de Gatekeeper
+> pour n'importe quelle app compilée localement, pas un bug de DataBender.
 
 ## Tests
 
@@ -63,8 +89,78 @@ attendu pour une section repliable.
 | Projet | Rôle |
 |---|---|
 | `src/DataBender.Core` | Moteur, sans aucune dépendance UI — testable seul |
-| `src/DataBender.App` | Interface Blazor (Interactive Server, tourne en local) |
+| `src/DataBender.UI` | `Home.razor` + son CSS scoped + `app.css`/`waveform.js`/la police, en Razor Class Library — consommée par les deux hôtes ci-dessous, sans rien dupliquer |
+| `src/DataBender.App` | Hôte web (Blazor Interactive Server, `Sdk.Web`), ouvert dans un navigateur |
+| `src/DataBender.Desktop` | Hôte natif macOS : le même Blazor Server, hébergé dans une fenêtre Photino (WKWebView) au lieu d'un navigateur |
 | `tests/DataBender.Core.Tests` | Tests unitaires du moteur |
+
+### App macOS
+
+`DataBender.Desktop` héberge Kestrel **dans le même process** que la fenêtre
+native — pas un serveur à part qu'on irait ouvrir dans un navigateur. Au
+démarrage : Kestrel écoute sur `127.0.0.1:0` (port libre choisi par l'OS),
+[Photino.NET](https://github.com/tryphotino/photino.NET) ouvre une fenêtre
+chargeant cette URL locale, et à la fermeture de la fenêtre Kestrel s'arrête
+proprement. Aucune barre d'adresse, aucun onglet, jamais de Safari lancé — la
+WKWebView n'est que le moteur de rendu interne de la fenêtre.
+
+**Pourquoi pas Photino.Blazor** (le pont "Hybrid" officiel) : il a un bug de
+course non résolu en amont, `Error: There is no browser renderer with ID 3`,
+qui bloque le tout premier rendu. Reproduit ici sur .NET 8 *et* 9, avec
+plusieurs versions de `Microsoft.AspNetCore.Components.WebView` (9.0.1, 9.0.18,
+8.0.12 — y compris la combinaison net8/WebView 8.0.12 que Photino.Blazor
+déclare pourtant comme sa cible principale), et même sur une page vide sans
+aucune logique applicative. Un ticket identique et toujours ouvert existe côté
+MAUI : [dotnet/maui#28339](https://github.com/dotnet/maui/issues/28339). On
+contourne le pont entièrement : `Photino.NET` "brut" (sans `.Blazor`) ne fait
+qu'ouvrir une fenêtre sur une URL, exactement comme un navigateur — la
+interactivité passe par le SignalR de Blazor Server normal, déjà éprouvé côté
+web.
+
+**Pourquoi une Razor Class Library** (`DataBender.UI`) plutôt que Desktop
+référençant App directement : `@Assets[...]` (les liens CSS/JS fingerprintés)
+se résout au moment de la *compilation* du projet qui définit le composant, en
+fonction de *son propre* manifeste d'assets. Quand `Home.razor` vivait dans
+`DataBender.App`, ces appels étaient corrects pour le web (App = l'hôte) mais
+faux pour le desktop (App = une bibliothèque référencée, dont les assets sont
+remappés sous `_content/DataBender.App/…`) — un chemin nu y renvoyait un 404
+silencieux, laissant `window.dataBender` `undefined`. Une Razor Class Library,
+que *ni* l'un *ni* l'autre hôte n'est jamais lui-même (les deux la
+*consomment*, toujours de la même façon), rend cette résolution symétrique
+dans les deux sens.
+
+Piège corollaire : `MapRazorComponents<TRoot>().AddInteractiveServerRenderMode()`
+découvre les pages (`@page "..."`) *uniquement* dans l'assembly de `TRoot`,
+indépendamment du `<Router AdditionalAssemblies="...">` (qui, lui, ne joue que
+pour la navigation *après* l'ouverture du circuit). Une fois `Home.razor`
+déplacé dans `DataBender.UI`, `"/"` renvoyait un 404 brut côté web tant que
+`.AddAdditionalAssemblies(typeof(Home).Assembly)` n'était pas ajouté après
+`MapRazorComponents<App>()` — `"/Error"`, resté dans l'assembly d'App, servait
+sans problème, ce qui a permis d'isoler le bug.
+
+Un `@font-face { src: url('/fonts/...') }` avec un chemin **absolu** codé en
+dur dans `app.css` a le même problème, invisible à `@Assets[...]` (qui ne
+traite que les attributs `href`/`src` des balises, jamais les `url()` internes
+au CSS) : corrigé en chemin **relatif**, qui se résout alors par rapport à
+l'URL réelle du CSS lui-même, correcte sous les deux hôtes.
+
+**Assemblage du `.app`** — `dotnet publish` seul ne produit qu'un exécutable
+nu ; macOS ne le reconnaît pas comme une application sans la structure
+`Contents/{Info.plist,MacOS/}`. La cible MSBuild `BuildMacAppBundle`
+(`DataBender.Desktop.csproj`, déclenchée par `AfterTargets="Publish"` sur une
+publication `osx-*` self-contained) appelle `bundle-mac-app.sh`, qui construit
+le bundle dans un dossier temporaire puis le déplace en bloc dans le dossier de
+publication — le construire *directement* dans le dossier de publication ferait
+que le script se déplacerait lui-même dans lui-même. Le script est invoqué via
+`sh script.sh` et non en exécution directe (`./script.sh`) : macOS a tué en
+silence (`SIGKILL`) l'exécution directe d'un script tout juste créé, pendant le
+développement de cette cible — passer par l'interpréteur, déjà "de confiance",
+contourne le blocage.
+
+Le `.app` produit n'est **pas signé** (pas de compte Apple Developer) : au tout
+premier lancement, Gatekeeper affichera *« développeur non identifié »* — clic
+droit → *Ouvrir* une fois, ou *Réglages Système → Confidentialité et sécurité*.
+Comportement normal pour n'importe quelle app compilée localement.
 
 ### Le cœur
 
@@ -237,8 +333,9 @@ au premier basculement, plutôt que de transférer des dizaines de Mo à chaque 
 Fait : moteur + journal undo/redo, destruction orientée en temps **et en fréquence**,
 zone à la souris, waveform, spectrogramme, diff octet, lecture des deux versions avec
 tête partagée, pré-roll, boucle sur la zone détruite, A/B au clavier et à la souris,
-export.
+export, **app native macOS** (même moteur, sans navigateur).
 
 Pas encore fait : repères de bande déplaçables directement sur le spectrogramme
-(aujourd'hui ils suivent les curseurs), et opérateurs travaillant directement dans
-le domaine fréquentiel.
+(aujourd'hui ils suivent les curseurs), opérateurs travaillant directement dans
+le domaine fréquentiel, et assemblage du `.app` macOS automatisé dans le build
+(fait à la main pour l'instant — voir *App macOS* plus haut).

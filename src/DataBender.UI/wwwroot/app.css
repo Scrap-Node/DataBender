@@ -6,7 +6,11 @@
 
 @font-face {
     font-family: 'Montserrat';
-    src: url('/fonts/montserrat-latin.woff2') format('woff2');
+    /* Chemin relatif volontaire (pas de "/" en tête) : il se résout par
+       rapport à l'URL réelle de ce fichier CSS, qui change de préfixe selon
+       l'hôte (app web vs app desktop, cf. Assets[] dans App.razor). Un
+       chemin absolu codé en dur cassait le fallback système de la police. */
+    src: url('fonts/montserrat-latin.woff2') format('woff2');
     font-weight: 400 800;
     font-style: normal;
     font-display: swap;

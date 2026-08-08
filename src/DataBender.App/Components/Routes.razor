@@ -1,4 +1,7 @@
-﻿<Router AppAssembly="typeof(Program).Assembly">
+﻿@* Home.razor vit dans la bibliothèque partagée DataBender.UI (consommée par
+   l'app web et l'app desktop) : sans AdditionalAssemblies, le Router ne
+   scanne que l'assembly de Program et ne trouve jamais la route "/". *@
+<Router AppAssembly="typeof(Program).Assembly" AdditionalAssemblies="new[] { typeof(DataBender.UI.Pages.Home).Assembly }">
     <Found Context="routeData">
         <RouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)" />
         <FocusOnNavigate RouteData="routeData" Selector="h1" />

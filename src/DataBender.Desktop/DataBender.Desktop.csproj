@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>DataBender.Desktop</RootNamespace>
+
+    <RuntimeIdentifiers>osx-arm64;osx-x64</RuntimeIdentifiers>
+    <UseAppHost>true</UseAppHost>
+    <AssemblyName>DataBender</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- API "brute" de Photino : une fenêtre qui charge une URL, sans le
+         pont JS Hybrid de Photino.Blazor — voir la note en tête de Program.cs. -->
+    <PackageReference Include="Photino.NET" Version="4.0.16" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- L'UI (Home.razor + assets) vit dans la bibliothèque partagée
+         DataBender.UI, consommée aussi par DataBender.App : aucune
+         duplication entre la version web et la version native. -->
+    <ProjectReference Include="..\DataBender.UI\DataBender.UI.csproj" />
+  </ItemGroup>
+
+  <!-- "dotnet publish" seul ne produit qu'un exécutable nu : macOS ne le
+       reconnaît pas comme une application (pas de LaunchServices, pas
+       d'icône). Cette cible assemble automatiquement DataBender.app juste
+       après, uniquement pour une publication macOS auto-suffisante
+       (RuntimeIdentifier osx-*, self-contained activé), sans étape manuelle. -->
+  <Target Name="BuildMacAppBundle" AfterTargets="Publish"
+          Condition="$(RuntimeIdentifier.StartsWith('osx')) and $(SelfContained) == 'true'">
+    <!-- Invoqué via "sh script.sh" et non en exécution directe (./script.sh) :
+         macOS tue silencieusement (SIGKILL) l'exécution directe d'un script
+         fraîchement créé — passer par l'interpréteur, lui déjà "de confiance",
+         contourne ce blocage. -->
+    <Exec Command="sh &quot;$(MSBuildProjectDirectory)/bundle-mac-app.sh&quot; &quot;$(PublishDir)&quot; &quot;$(MSBuildProjectDirectory)/Info.plist&quot;" />
+  </Target>
+
+</Project>

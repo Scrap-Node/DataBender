@@ -1,7 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <ItemGroup>
-    <ProjectReference Include="..\DataBender.Core\DataBender.Core.csproj" />
+    <!-- DataBender.Core arrive de façon transitive via DataBender.UI :
+         App n'utilise aucun type du moteur directement. -->
+    <ProjectReference Include="..\DataBender.UI\DataBender.UI.csproj" />
   </ItemGroup>
 
   <PropertyGroup>
