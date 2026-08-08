@@ -1,7 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
+    <!-- WinExe sous Windows : sans ça une fenêtre de console s'ouvre derrière
+         l'app. Sans effet ailleurs, mais conditionné pour rester explicite
+         (RuntimeIdentifier vide lors d'un build sans -r => Exe). -->
+    <OutputType Condition="$(RuntimeIdentifier.StartsWith('win'))">WinExe</OutputType>
+    <OutputType Condition="!$(RuntimeIdentifier.StartsWith('win'))">Exe</OutputType>
     <TargetFramework>net9.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>

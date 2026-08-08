@@ -179,15 +179,33 @@ dotnet publish src/DataBender.Desktop -c Release -r win-x64 --self-contained
 pas de structure `.app` à assembler : `bin/Release/net9.0/win-x64/publish/`
 contient directement `DataBender.exe` prêt à distribuer (zipper le dossier).
 La cible `BuildMacAppBundle` est explicitement limitée aux RID `osx-*`, donc
-ignorée ici.
+ignorée ici. `OutputType` passe à `WinExe` pour les RID `win-*`, sans quoi une
+fenêtre de console s'ouvre derrière l'application.
 
-> **Non testé à l'exécution.** Ces binaires sont **cross-compilés depuis macOS**
-> — `dotnet publish` réussit et produit tous les fichiers attendus (`.exe` +
-> `Photino.Native.dll` + `WebView2Loader.dll`), mais il n'y a aucune machine
-> Windows dans cet environnement pour vérifier que l'app se lance et fonctionne
-> réellement. Contrairement au build macOS (vérifié à l'exécution à de
-> nombreuses reprises), la confiance ici s'arrête à « ça compile et s'assemble
-> correctement ».
+**Contraintes de threading — la cause d'une fenêtre blanche.** Photino capture
+le thread courant à la construction de `PhotinoWindow` et y démarre la boucle
+de messages. WebView2, le moteur de rendu Windows, exige que ce thread soit
+**STA et doté d'une pompe de messages**. Deux règles en découlent, toutes deux
+respectées par l'exemple officiel
+[Photino.HelloPhotino.StaticFileServer](https://github.com/tryphotino/Photino.Samples/blob/master/Photino.HelloPhotino.StaticFileServer/Program.cs) :
+
+1. `[STAThread]` sur un `Main` **explicite** — les instructions de haut niveau
+   (*top-level statements*) génèrent un `Main` MTA, impossible à annoter ;
+2. **aucun `await` avant la création de la fenêtre** — la suite d'un `await`
+   reprend sur un thread du pool, MTA et sans pompe de messages. D'où
+   `app.Start()` (synchrone) et non `await app.StartAsync()`.
+
+Violer l'une ou l'autre donne exactement le même symptôme : la fenêtre native
+s'ouvre, mais WebView2 échoue silencieusement à s'initialiser et l'intérieur
+reste **blanc**. macOS ignore `[STAThread]` et tolérait le thread du pool, donc
+le bug ne se manifestait que sous Windows — d'où l'intérêt de ne pas déduire
+« ça marche sur Mac » de « ça marchera partout ».
+
+> Les binaires Windows sont **cross-compilés depuis macOS** et vérifiés au
+> niveau du paquetage (`.exe` présent, sous-système PE = GUI, DLL natives
+> `Photino.Native.dll` + `WebView2Loader.dll` incluses, assets identiques au
+> build macOS). Il n'y a pas de machine Windows dans l'environnement de
+> développement : la validation à l'exécution se fait côté utilisateur.
 
 ### Le cœur
 
