@@ -1,0 +1,244 @@
+# DataBender
+
+Outil local de **databending orienté** : on charge un WAV en mémoire, on détruit
+des plages d'octets de façon contrôlée (pas un random complet), on visualise en
+direct la différence avec l'original et on écoute les deux versions.
+
+**WAV PCM uniquement** — tout autre fichier est refusé au chargement avec un
+message explicite.
+
+## Lancer
+
+```bash
+dotnet run --project src/DataBender.App --launch-profile http
+```
+
+Puis ouvrir <http://localhost:5035>.
+
+> Le profil `http` est important : il met `ASPNETCORE_ENVIRONMENT=Development`,
+> sans quoi ASP.NET ne sert pas les *static web assets* (le CSS scoped renvoie 500).
+
+## Tests
+
+```bash
+dotnet test
+```
+
+## Direction artistique
+
+Palette relevée au pixel sur le kit de sliders fourni : fond `#191816`, carte
+`#262626`, accent `#FAA727`, liseré de carte `#3F3F3F`. Typographie **Montserrat**,
+auto-hébergée (variable, subset latin, 36 Ko) — un outil local ne doit pas dépendre
+du réseau pour s'afficher.
+
+Deux règles tiennent tout l'écran :
+
+- **l'ambre ne sert qu'à deux choses** — ce qui est actif, et ce qui est détruit.
+  L'original est toujours gris. Un écran entièrement ambre veut dire qu'il ne reste
+  rien d'intact.
+- **le blanc chaud est réservé à la lecture** — tête de lecture et zone de boucle.
+  Il ne désigne jamais une destruction.
+
+Deux valeurs du kit ont dû être relevées pour rester lisibles : la piste inactive
+des sliders (`#535353` → `#757575`, sous les 3:1 exigés pour un élément d'interface)
+et le texte explicatif. Le reste est conforme à la source.
+
+### Repli et défilement des modules
+
+Le panneau est une colonne de modules repliables. Quand plusieurs sont ouverts en
+même temps, chacun cède de la hauteur mais **défile à l'intérieur** plutôt que de
+rogner son contenu ; un plancher l'empêche de se réduire à une fente inutilisable.
+Le plancher est calé pour qu'à hauteur d'écran courante les quatre modules ouverts
+tiennent dans la colonne : on garde alors un seul niveau de défilement. Sur un écran
+très court, la colonne prend le relais en plus.
+
+Les modules sont des `<div>` pilotés par le composant, **pas des `<details>`** :
+ce dernier ne laisse pas son contenu se contraindre à la hauteur disponible — ni en
+flex, ni en grid, ni par `max-height` — et le corps débordait en silence au lieu de
+défiler. L'entête est un `<button aria-expanded>`, ce qui reste le motif accessible
+attendu pour une section repliable.
+
+## Architecture
+
+| Projet | Rôle |
+|---|---|
+| `src/DataBender.Core` | Moteur, sans aucune dépendance UI — testable seul |
+| `src/DataBender.App` | Interface Blazor (Interactive Server, tourne en local) |
+| `tests/DataBender.Core.Tests` | Tests unitaires du moteur |
+
+### Le cœur
+
+- **`FileBuffer`** — charge le fichier en RAM avec un cap (200 Mo par défaut) et
+  garde deux copies : `Original` (jamais modifiée, base de la diff et du reset) et
+  `Current` (ce que la destruction modifie). Au-delà du cap le fichier est tronqué
+  et l'UI le signale.
+- **`OperationJournal`** — chaque passe de destruction est un `DestructionBatch`
+  qui ne stocke que les plages touchées (offset + octets d'origine + nouveaux).
+  L'undo/redo coûte donc la taille de la passe, **pas** celle du fichier : aucun
+  snapshot complet du buffer n'est conservé.
+- **`DestructionEngine`** — construit une passe à partir des options. Il ne mute
+  pas le buffer lui-même ; il renvoie les écritures, que le journal applique.
+- **`MediaProbe`** — parse les chunks RIFF pour connaître le format et le début du
+  *payload*, ce qui permet de protéger le header. Rejette tout ce qui n'est pas du
+  WAV PCM.
+- **`Waveform` / `DiffMap`** — les deux visualisations (voir plus bas).
+- **`Playback`** — conversions offset ↔ secondes, pré-roll et fenêtre de boucle, y
+  compris les bornages. Volontairement dans le cœur plutôt que dans le composant,
+  pour que les cas limites soient couverts par des tests.
+- **`Fft` / `BandFilter`** — FFT radix-2 et confinement d'un signal à une bande,
+  par STFT et overlap-add. La normalisation est déduite de la somme des fenêtres au
+  carré, ce qui évite les bosses de gain aux extrémités.
+- **`Spectrogram`** — spectrogramme quantifié sur un octet par cellule (envoyer des
+  `float` ferait ~10× le volume pour un écart invisible).
+- **`FrequencyScale`** — échelle logarithmique partagée par le curseur de bande et
+  l'axe du spectrogramme, pour que les deux restent alignés.
+- **`PcmCodec`** — lecture/écriture d'échantillons 8/16/24/32 bits, partagé par la
+  waveform, le spectrogramme et le filtre.
+
+### Orienter la destruction
+
+Les axes sont combinables, et une **seed fixe rend le rendu exactement reproductible** :
+
+| Axe | Effet |
+|---|---|
+| Zone | délimitée par deux poignées ambre qu'on glisse sur les écrans ; le reste n'est jamais touché |
+| Densité | probabilité qu'un bloc donné de la zone soit détruit |
+| Taille de bloc | granularité de la destruction, en octets |
+| Opérateur | ce qu'on fait aux octets |
+| Protection header | exclut les octets de header, garde le fichier lisible **et jouable** |
+| Bande visée | les fréquences dans lesquelles la dégradation s'entend |
+| Pré-roll | de combien la lecture recule avant le premier octet détruit (0–10 s) |
+
+### Comment on « tape dans une bande de fréquences »
+
+Les octets d'un WAV sont des échantillons temporels : il n'y a pas d'axe fréquentiel
+dans lequel taper directement. Le moteur procède donc en trois temps :
+
+1. la destruction d'octets est appliquée normalement, avec l'opérateur choisi ;
+2. on isole la **dégradation seule** (signal détruit moins signal de départ) ;
+3. cette dégradation est filtrée par STFT pour ne garder que la bande visée, puis
+   réinjectée dans le signal de départ.
+
+Le grain du databending est donc conservé, mais il ne s'entend que dans la bande —
+le reste du spectre ressort intact. Sur tout le spectre, cette étape est court-circuitée :
+la destruction d'octets sort telle quelle, sans aller-retour FFT inutile.
+
+Le filtrage est fait par tranches : les tableaux de `float` coûtent 8 octets par
+échantillon, donc traiter 200 Mo d'un coup ferait exploser la RAM.
+
+Effet de bord assumé : un opérateur qui se comporte comme une transformation
+linéaire (XOR `0xFF` ≈ inversion de signe) ne crée pas de nouvelles fréquences. Sur
+un signal simple, il change la phase de la bande visée sans changer son amplitude —
+audible, mais invisible sur un spectrogramme. Les opérateurs `Zéro`, `Répétition`
+et `Écho` donnent des résultats bien plus francs.
+
+Opérateurs disponibles :
+
+- `Zero` — met à zéro (trous/silences)
+- `Fixed` — remplace par une valeur constante
+- `Xor` — XOR avec un masque ; **involutif**, donc réappliquer la même passe restaure
+- `BitShift` — rotation de bits sur chaque octet
+- `Reverse` — inverse l'ordre des octets du bloc
+- `ShiftBlock` — recopie des octets pris plus tôt (écho / traînée)
+- `DuplicateBlock` — répète un petit motif du bloc (texture accrochée)
+
+### Visualisation et écoute
+
+- **Waveform** — original et détruit sur deux canvas empilés, volontairement pas
+  superposés : une enveloppe qui grossit masquerait l'autre.
+- **Zone** — deux barres jaunes traversent les deux courbes d'un seul tenant ; ce
+  qui est hors zone est assombri. Les glisser met à jour l'état serveur en direct.
+- **Diff octet** — fraction d'octets réellement modifiés par colonne. C'est une
+  mesure exacte, pas une comparaison d'enveloppes (qui sature vite et sous-estime
+  les gros changements).
+- **Lecture** — un bouton ▶ par courbe. Lancer une courbe met l'autre en pause :
+  on compare, on ne superpose pas.
+- **Tête de lecture** — partagée par les deux courbes, pour que l'A/B reparte
+  toujours du même endroit. Un clic sur une courbe (ailleurs que sur les barres
+  jaunes) la repositionne.
+- **Pré-roll** — après chaque destruction, la tête se replace automatiquement le
+  délai choisi *avant le premier octet réellement détruit*, pour entendre la
+  transition propre → glitch. Jamais avant le début du fichier : si la destruction
+  commence plus tôt que le pré-roll, on démarre à 0.
+- **Spectrogramme** du signal détruit, en échelle log. C'est là qu'on voit la bande
+  réellement touchée, et donc là que les repères horizontaux ont un sens.
+- **Repères de bande** (case à cocher) — deux barres horizontales sur le
+  spectrogramme, aux limites de la bande visée ; le spectre hors bande est voilé.
+- **Boucle** (case à cocher) — rejoue en continu du pré-roll jusqu'à la fin de la
+  destruction, matérialisée par la zone bleue en pointillés. La boucle est élargie
+  si la destruction est trop courte pour être entendue, et bornée à la fin du
+  fichier. Elle est surveillée à la fois par `requestAnimationFrame` et par
+  `timeupdate` : le premier est suspendu quand l'onglet passe en arrière-plan,
+  le second continue d'arriver.
+
+Si le header a été détruit (protection décochée), le navigateur ne peut plus
+décoder l'audio : l'app le dit explicitement au lieu de rester muette.
+
+### Zoom temporel
+
+La molette zoome **autour du point sous le curseur**, qui ne bouge pas pendant
+l'opération. `maj`+molette fait défiler, la mini-carte en haut situe la fenêtre dans
+le fichier et se glisse pour naviguer, et quatre boutons couvrent le reste : `–`,
+`+`, `Zone` (cadrer sur la sélection) et `Tout`.
+
+Ce n'est pas un agrandissement d'image : **les enveloppes, le spectrogramme et la
+piste de diff sont recalculés sur la fenêtre visible**. Les mêmes 1600 colonnes
+couvrent moins de temps, donc du détail réel apparaît — à fort grossissement, un
+bucket finit par tenir un seul échantillon et on voit l'onde elle-même, pas son
+enveloppe.
+
+Deux conséquences dans le code :
+
+- La zone ciblée est passée de pourcents entiers à des **fractions**. À 1 % près, le
+  pas minimal valait 100 ms sur un fichier de 10 s — inutilisable dès qu'on zoome.
+- La part de fichier modifiée est recalculée seulement quand les octets changent,
+  pas à chaque cran de zoom : la mesurer suppose de relire tout le buffer.
+
+`ViewWindow` stocke son `Span` au lieu de le déduire de `End - Start` : sur une
+fenêtre étroite en fin de fichier, la soustraction perd assez de bits pour repasser
+sous le minimum et faire dériver le zoom.
+
+Les repères qui sortent du cadre (poignées, tête de lecture) sont masqués plutôt que
+collés au bord, où ils indiqueraient une position fausse.
+
+### Raccourcis
+
+| Geste | Effet |
+|---|---|
+| `espace` | play/pause de la **piste active** (l'original au départ) |
+| `clic droit` sur la visualisation | bascule original ↔ détruit |
+| `clic gauche` sur une courbe | pose la tête de lecture |
+| `molette` sur un écran | zoome autour du curseur |
+| `maj`+`molette` | fait défiler la fenêtre visible |
+
+Le clic droit garde la position et l'état de lecture : basculer en pleine lecture
+enchaîne sur l'autre version au même endroit du signal — c'est ce qui rend la
+différence audible immédiatement. La piste active est signalée par un liseré bleu
+et un badge ; l'autre est estompée.
+
+L'espace n'est pas capté quand le focus est dans un champ de saisie (seed), pour
+ne pas gêner la frappe.
+
+Pour que le basculement soit instantané, la piste détruite est préchargée après
+chaque passe — mais seulement sous 64 Mo. Au-delà, elle est récupérée à la demande
+au premier basculement, plutôt que de transférer des dizaines de Mo à chaque passe.
+
+## Pièges connus
+
+- **Culture et `<input>` Blazor** — les inputs sont parsés avec la culture
+  courante. En `fr-FR`, `"0.5"` n'est pas un `double` valide et la liaison échoue
+  *en silence* (le slider bouge, l'état serveur non). Toute l'UI n'utilise donc que
+  des `int` (pourcentages), convertis au moment d'appliquer la passe.
+- **Cap RAM** — les offsets sont des `int`. Le cap doit rester < 2 Go. Pour aller
+  au-delà (vidéo), il faudra passer en memory-map / fenêtre glissante.
+
+## État
+
+Fait : moteur + journal undo/redo, destruction orientée en temps **et en fréquence**,
+zone à la souris, waveform, spectrogramme, diff octet, lecture des deux versions avec
+tête partagée, pré-roll, boucle sur la zone détruite, A/B au clavier et à la souris,
+export.
+
+Pas encore fait : repères de bande déplaçables directement sur le spectrogramme
+(aujourd'hui ils suivent les curseurs), et opérateurs travaillant directement dans
+le domaine fréquentiel.

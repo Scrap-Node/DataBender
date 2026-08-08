@@ -1,0 +1,857 @@
+@page "/"
+@rendermode InteractiveServer
+@using DataBender.Core
+@implements IDisposable
+@inject IJSRuntime JS
+
+<PageTitle>DataBender</PageTitle>
+
+<div class="studio">
+    <aside class="rig">
+        <header class="brand">
+            <h1>Data<em>Bender</em></h1>
+            <div class="sub">Databending orienté · WAV</div>
+        </header>
+
+        <div class="modules">
+
+            <section class="mod @Open(Sec.Source)">
+                <button type="button" class="mod-head" aria-expanded="@IsOpen(Sec.Source)" @onclick="() => Toggle(Sec.Source)">
+                    <span class="mod-title">Source</span>
+                    <svg class="chev" viewBox="0 0 16 16"><path d="M3 10.5 8 5.5l5 5" /></svg>
+                </button>
+                <div class="mod-body" hidden="@(!IsOpen(Sec.Source))">
+                    <div class="drop">
+                        <InputFile id="wavPicker" OnChange="OnFileSelected" accept=".wav,audio/wav,audio/x-wav" />
+                        <label for="wavPicker">Charger un .wav</label>
+                    </div>
+
+                    @if (_error is not null)
+                    {
+                        <div class="alert">@_error</div>
+                    }
+
+                    @if (_buffer is not null)
+                    {
+                        <div class="meta">
+                            <span class="name">@_buffer.FileName</span>
+                            <span class="spec">@Fmt(_buffer.Length) · @_header!.Wav!.SampleRate Hz · @_header.Wav.Channels ch · @_header.Wav.BitsPerSample bits</span>
+                            @if (_header.Duration is TimeSpan d)
+                            {
+                                <span class="spec"> · @d.TotalSeconds.ToString("0.0") s</span>
+                            }
+                            @if (_buffer.Truncated)
+                            {
+                                <span class="warn">Tronqué au cap RAM (200 Mo)</span>
+                            }
+                        </div>
+                    }
+                </div>
+            </section>
+
+            @if (_buffer is not null)
+            {
+                <section class="mod @Open(Sec.Destruction)">
+                    <button type="button" class="mod-head" aria-expanded="@IsOpen(Sec.Destruction)" @onclick="() => Toggle(Sec.Destruction)">
+                        <span class="mod-title">Destruction</span>
+                        <svg class="chev" viewBox="0 0 16 16"><path d="M3 10.5 8 5.5l5 5" /></svg>
+                    </button>
+                    <div class="mod-body" hidden="@(!IsOpen(Sec.Destruction))">
+                        <div class="ctl">
+                            <div class="ctl-top"><span class="ctl-name">Opérateur</span></div>
+                            <div class="pick">
+                                <select @bind="_opts.Operator">
+                                    @foreach (var op in Enum.GetValues<DestructionOperator>())
+                                    {
+                                        <option value="@op">@OperatorLabel(op)</option>
+                                    }
+                                </select>
+                            </div>
+                        </div>
+
+                        <div class="ctl">
+                            <div class="ctl-top">
+                                <span class="ctl-name">Densité</span>
+                                <span class="ctl-val">@_densityPct %</span>
+                            </div>
+                            <div class="sld">
+                                <span class="lim">0</span>
+                                <input type="range" min="0" max="100" step="1" style="--pct:@Pct(_densityPct, 0, 100)"
+                                       @bind="_densityPct" @bind:event="oninput" />
+                                <span class="lim">100</span>
+                            </div>
+                        </div>
+
+                        <div class="ctl">
+                            <div class="ctl-top">
+                                <span class="ctl-name">Taille de bloc</span>
+                                <span class="ctl-val">@_opts.BlockSize o</span>
+                            </div>
+                            <div class="sld">
+                                <span class="lim">1</span>
+                                <input type="range" min="1" max="4096" step="1" style="--pct:@Pct(_opts.BlockSize, 1, 4096)"
+                                       @bind="_opts.BlockSize" @bind:event="oninput" />
+                                <span class="lim">4k</span>
+                            </div>
+                        </div>
+
+                        @if (_opts.Operator == DestructionOperator.Xor)
+                        {
+                            <div class="ctl">
+                                <div class="ctl-top">
+                                    <span class="ctl-name">Masque XOR</span>
+                                    <span class="ctl-val">0x@_xorMask.ToString("X2")</span>
+                                </div>
+                                <div class="sld">
+                                    <span class="lim">01</span>
+                                    <input type="range" min="1" max="255" step="1" style="--pct:@Pct(_xorMask, 1, 255)"
+                                           @bind="_xorMask" @bind:event="oninput" />
+                                    <span class="lim">FF</span>
+                                </div>
+                            </div>
+                        }
+                        else if (_opts.Operator == DestructionOperator.Fixed)
+                        {
+                            <div class="ctl">
+                                <div class="ctl-top">
+                                    <span class="ctl-name">Valeur fixe</span>
+                                    <span class="ctl-val">0x@_fixedVal.ToString("X2")</span>
+                                </div>
+                                <div class="sld">
+                                    <span class="lim">00</span>
+                                    <input type="range" min="0" max="255" step="1" style="--pct:@Pct(_fixedVal, 0, 255)"
+                                           @bind="_fixedVal" @bind:event="oninput" />
+                                    <span class="lim">FF</span>
+                                </div>
+                            </div>
+                        }
+                        else if (_opts.Operator == DestructionOperator.BitShift)
+                        {
+                            <div class="ctl">
+                                <div class="ctl-top">
+                                    <span class="ctl-name">Rotation de bits</span>
+                                    <span class="ctl-val">@_opts.BitRotate</span>
+                                </div>
+                                <div class="sld">
+                                    <span class="lim">1</span>
+                                    <input type="range" min="1" max="7" step="1" style="--pct:@Pct(_opts.BitRotate, 1, 7)"
+                                           @bind="_opts.BitRotate" @bind:event="oninput" />
+                                    <span class="lim">7</span>
+                                </div>
+                            </div>
+                        }
+                        else if (_opts.Operator == DestructionOperator.ShiftBlock)
+                        {
+                            <div class="ctl">
+                                <div class="ctl-top">
+                                    <span class="ctl-name">Décalage max</span>
+                                    <span class="ctl-val">@_opts.MaxShiftBlocks blocs</span>
+                                </div>
+                                <div class="sld">
+                                    <span class="lim">1</span>
+                                    <input type="range" min="1" max="64" step="1" style="--pct:@Pct(_opts.MaxShiftBlocks, 1, 64)"
+                                           @bind="_opts.MaxShiftBlocks" @bind:event="oninput" />
+                                    <span class="lim">64</span>
+                                </div>
+                            </div>
+                        }
+
+                        <label class="tick">
+                            <input type="checkbox" @bind="_seedFixed" />
+                            <span>Seed fixe (reproductible)</span>
+                        </label>
+                        @if (_seedFixed)
+                        {
+                            <input class="num" type="number" @bind="_seedValue" />
+                        }
+                    </div>
+                </section>
+
+                <section class="mod @Open(Sec.Ciblage)">
+                    <button type="button" class="mod-head" aria-expanded="@IsOpen(Sec.Ciblage)" @onclick="() => Toggle(Sec.Ciblage)">
+                        <span class="mod-title">Ciblage</span>
+                        <svg class="chev" viewBox="0 0 16 16"><path d="M3 10.5 8 5.5l5 5" /></svg>
+                    </button>
+                    <div class="mod-body" hidden="@(!IsOpen(Sec.Ciblage))">
+                        <div class="ctl">
+                            <div class="ctl-top">
+                                <span class="ctl-name">Zone temporelle</span>
+                                <span class="ctl-val">@Stamp(RegionLo) → @Stamp(RegionHi)</span>
+                            </div>
+                            <div class="note">
+                                Glisse les deux poignées ambre sur les écrans. Un clic ailleurs pose la tête de
+                                lecture. Molette pour zoomer, <kbd>maj</kbd>+molette pour défiler.
+                            </div>
+                        </div>
+
+                        <div class="ctl">
+                            <div class="ctl-top">
+                                <span class="ctl-name">Bande visée</span>
+                                <span class="ctl-val">@FrequencyScale.Format(LowHz) – @FrequencyScale.Format(HighHz)</span>
+                            </div>
+                            <div class="sld">
+                                <span class="lim">20</span>
+                                <input type="range" min="0" max="1000" step="1" style="--pct:@Pct(_bandLow, 0, 1000)"
+                                       @bind="_bandLow" @bind:event="oninput" @bind:after="OnBandChanged" />
+                                <span class="lim">max</span>
+                            </div>
+                            <div class="sld">
+                                <span class="lim">20</span>
+                                <input type="range" min="0" max="1000" step="1" style="--pct:@Pct(_bandHigh, 0, 1000)"
+                                       @bind="_bandHigh" @bind:event="oninput" @bind:after="OnBandChanged" />
+                                <span class="lim">max</span>
+                            </div>
+                            <div class="note">
+                                @if (BandIsFull)
+                                {
+                                    <text>Spectre entier : destruction d'octets brute.</text>
+                                }
+                                else
+                                {
+                                    <text>La dégradation est filtrée pour ne s'entendre que dans cette bande.</text>
+                                }
+                            </div>
+                        </div>
+
+                        <label class="tick">
+                            <input type="checkbox" @bind="_showBandBars" />
+                            <span>Afficher les limites de bande</span>
+                        </label>
+                        <label class="tick">
+                            <input type="checkbox" @bind="_opts.ProtectHeader" />
+                            <span>Protéger le header (@_header!.PayloadStart o)</span>
+                        </label>
+                    </div>
+                </section>
+
+                <section class="mod @Open(Sec.Ecoute)">
+                    <button type="button" class="mod-head" aria-expanded="@IsOpen(Sec.Ecoute)" @onclick="() => Toggle(Sec.Ecoute)">
+                        <span class="mod-title">Écoute</span>
+                        <svg class="chev" viewBox="0 0 16 16"><path d="M3 10.5 8 5.5l5 5" /></svg>
+                    </button>
+                    <div class="mod-body" hidden="@(!IsOpen(Sec.Ecoute))">
+                        <div class="ctl">
+                            <div class="ctl-top">
+                                <span class="ctl-name">Pré-roll</span>
+                                <span class="ctl-val">@PreRollSeconds.ToString("0.0") s</span>
+                            </div>
+                            <div class="sld">
+                                <span class="lim">0</span>
+                                <input type="range" min="0" max="100" step="1" style="--pct:@Pct(_preRollTenths, 0, 100)"
+                                       @bind="_preRollTenths" @bind:event="oninput" />
+                                <span class="lim">10</span>
+                            </div>
+                            <div class="note">La lecture se replace ce temps avant le premier octet détruit.</div>
+                        </div>
+
+                        <label class="tick">
+                            <input type="checkbox" checked="@_loopEnabled" @onchange="OnLoopToggled" />
+                            <span>Boucler sur la zone détruite</span>
+                        </label>
+                    </div>
+                </section>
+            }
+        </div>
+
+        @if (_buffer is not null)
+        {
+            <div class="deck">
+                <button class="strike" @onclick="ApplyPass">Détruire</button>
+                <div class="row">
+                    <button @onclick="Undo" disabled="@(!(_journal?.CanUndo ?? false))">Undo</button>
+                    <button @onclick="Redo" disabled="@(!(_journal?.CanRedo ?? false))">Redo</button>
+                    <button @onclick="ResetAll">Reset</button>
+                    <button @onclick="Export">Export</button>
+                </div>
+                <div class="readout">
+                    <div>@_status</div>
+                    <div class="tally">@(_journal?.History.Count ?? 0) passe(s) · @Fmt(_totalChanged) modifiés</div>
+                </div>
+            </div>
+        }
+    </aside>
+
+    <main class="stage">
+        @if (_buffer is null)
+        {
+            <div class="blank">
+                <div>
+                    <h2>Aucune source</h2>
+                    <p>Charge un WAV pour commencer. Choisis un opérateur et une densité, délimite la zone et la bande de fréquences, puis frappe. Les deux écrans du haut comparent l'original et le résultat ; celui du bas montre où le spectre a morflé.</p>
+                </div>
+            </div>
+        }
+        else
+        {
+            <section class="viz">
+                <div class="viewbar">
+                    <div class="overview" id="dmOverview" title="Cliquer ou glisser pour déplacer la vue">
+                        <canvas id="overviewCanvas"></canvas>
+                        <div class="ov-region" id="dmOvRegion"></div>
+                        <div class="ov-window" id="dmOvWindow"></div>
+                        <div class="ov-head" id="dmOvHead"></div>
+                    </div>
+                    <div class="zoomctl">
+                        <span class="axis">@SpanLabel visibles · ×@_view.Magnification.ToString("0.#")</span>
+                        <button @onclick="ZoomOut" disabled="@_view.IsFull" title="Dézoomer">–</button>
+                        <button @onclick="ZoomIn" title="Zoomer">+</button>
+                        <button @onclick="ZoomRegion" title="Cadrer sur la zone ciblée">Zone</button>
+                        <button @onclick="ZoomAll" disabled="@_view.IsFull" title="Voir tout le fichier">Tout</button>
+                    </div>
+                </div>
+
+                <div class="lanes" id="dmLanes">
+                    <div class="lane @(_activeTrack == "orig" ? "active" : "")">
+                        <div class="lane-head">
+                            <button class="cue @(_origPlaying ? "on" : "")" @onclick="PlayOriginal" title="Jouer l'original">
+                                @if (_origPlaying)
+                                {
+                                    <svg viewBox="0 0 10 10"><rect x="1" y="1" width="3" height="8" /><rect x="6" y="1" width="3" height="8" /></svg>
+                                }
+                                else
+                                {
+                                    <svg viewBox="0 0 10 10"><path d="M2 1l7 4-7 4z" /></svg>
+                                }
+                            </button>
+                            <span class="tag">Original</span>
+                            @if (_activeTrack == "orig")
+                            {
+                                <span class="live">Espace</span>
+                            }
+                        </div>
+                        <div class="screen">
+                            <canvas id="origCanvas"></canvas>
+                            <div class="playhead" id="origPlayhead"></div>
+                        </div>
+                    </div>
+
+                    <div class="lane @(_activeTrack == "dest" ? "active" : "")">
+                        <div class="lane-head">
+                            <button class="cue @(_destPlaying ? "on" : "")" @onclick="PlayDestroyed" title="Jouer la version détruite">
+                                @if (_destPlaying)
+                                {
+                                    <svg viewBox="0 0 10 10"><rect x="1" y="1" width="3" height="8" /><rect x="6" y="1" width="3" height="8" /></svg>
+                                }
+                                else
+                                {
+                                    <svg viewBox="0 0 10 10"><path d="M2 1l7 4-7 4z" /></svg>
+                                }
+                            </button>
+                            <span class="tag">Détruit</span>
+                            @if (_activeTrack == "dest")
+                            {
+                                <span class="live">Espace</span>
+                            }
+                        </div>
+                        <div class="screen">
+                            <canvas id="destCanvas"></canvas>
+                            <div class="playhead" id="destPlayhead"></div>
+                        </div>
+                    </div>
+
+                    <div class="lane spectro-lane">
+                        <div class="lane-head">
+                            <span class="tag">Spectre du détruit</span>
+                            <span class="axis">@FrequencyScale.Format(FrequencyScale.MinHz) → @FrequencyScale.Format(Nyquist) · log</span>
+                        </div>
+                        <div class="screen">
+                            <canvas id="spectroCanvas"></canvas>
+                            <div class="playhead" id="spectroPlayhead"></div>
+                            <div class="band @(_showBandBars ? "" : "off")">
+                                <div class="band-fill" id="dmBandFill"></div>
+                                <div class="band-bar" id="dmBandLow"></div>
+                                <div class="band-bar" id="dmBandHigh"></div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="region" id="dmOverlay">
+                        <div class="loop-zone" id="dmLoopZone"></div>
+                        <div class="shade" id="dmShadeL"></div>
+                        <div class="shade" id="dmShadeR"></div>
+                        <div class="handle" id="dmHandleStart" data-handle="start"></div>
+                        <div class="handle" id="dmHandleEnd" data-handle="end"></div>
+                    </div>
+                </div>
+
+                <div class="foot">
+                    <span class="tag">Diff octet — @_changedPct.ToString("0.00") % du fichier</span>
+                    <span class="keys"><kbd>espace</kbd> play/pause <kbd>clic droit</kbd> A/B</span>
+                </div>
+                <div class="diff-screen">
+                    <canvas id="diffCanvas"></canvas>
+                </div>
+            </section>
+        }
+    </main>
+</div>
+
+@code {
+    private FileBuffer? _buffer;
+    private OperationJournal? _journal;
+    private HeaderInfo? _header;
+    private readonly DestructionOptions _opts = new();
+
+    private WaveformData? _origWave;
+    private WaveformData? _currWave;
+    private float[]? _diff;
+    private double _changedPct;
+    private SpectrogramData? _spectro;
+    private (double Start, double End)? _loopWindow;
+
+    private ViewWindow _view = ViewWindow.Full;
+    private WaveformData? _overview;   // silhouette du fichier entier, pour la mini-carte
+    private bool _overviewDirty;
+
+    private string? _error;
+    private string _status = "Prêt.";
+    private int _totalChanged;
+    private bool _redraw;
+
+    private DotNetObjectReference<Home>? _selfRef;
+    private bool _origPlaying;
+    private bool _destPlaying;
+    private bool _destAudioStale = true;
+    private string _activeTrack = "orig";
+
+    private const int Buckets = 1600;
+    private const int OverviewBuckets = 420;
+    private const int SpectroColumns = 480;
+    private const int SpectroRows = 128;
+    private const long MaxBytes = 200L * 1024 * 1024;
+
+    // Au-delà de cette taille on ne précharge plus la piste détruite après chaque
+    // passe : le transfert coûterait plus cher que le confort du swap instantané.
+    private const int AudioPreloadLimit = 64 * 1024 * 1024;
+
+    // Liaisons intermédiaires : uniquement des int. Les <input> Blazor parsent avec la
+    // culture courante (fr-FR ici), où "0.5" n'est pas un double valide et serait ignoré
+    // en silence — on garde donc des entiers dans toute l'UI et on convertit à l'apply.
+    private int _densityPct = 15;
+
+    // La zone est en fractions et non plus en pourcents entiers : au zoom, un pas
+    // de 1 % du fichier serait une éternité (100 ms sur un fichier de 10 s).
+    private double _regionStart = 0.0;
+    private double _regionEnd = 1.0;
+    private int _preRollTenths = 20; // dixièmes de seconde, pour rester sur un int
+    private int _bandLow = 0;        // positions sur l'échelle log de FrequencyScale
+    private int _bandHigh = FrequencyScale.SliderMax;
+    private bool _showBandBars = true;
+    private bool _loopEnabled;
+    private bool _seedFixed;
+    private int _seedValue = 1234;
+    private int _xorMask = 0xFF;
+    private int _fixedVal = 0xFF;
+
+    // ---------- repli des modules ----------
+
+    private enum Sec { Source, Destruction, Ciblage, Ecoute }
+
+    // On mémorise ce qui est fermé, pas ce qui est ouvert : tout est déplié au départ.
+    private readonly HashSet<Sec> _collapsed = new();
+
+    private bool IsOpen(Sec s) => !_collapsed.Contains(s);
+    private string Open(Sec s) => IsOpen(s) ? "open" : "";
+    private void Toggle(Sec s) { if (!_collapsed.Remove(s)) _collapsed.Add(s); }
+
+    private double RegionLo => Math.Min(_regionStart, _regionEnd);
+    private double RegionHi => Math.Max(_regionStart, _regionEnd);
+    private double PreRollSeconds => _preRollTenths / 10.0;
+
+    private double TotalSeconds => _header?.Duration?.TotalSeconds ?? 0;
+
+    /// <summary>Libellé d'un instant, en s ou ms selon l'échelle visible.</summary>
+    private string Stamp(double fileFraction)
+    {
+        double s = fileFraction * TotalSeconds;
+        double visible = _view.Span * TotalSeconds;
+        return visible < 1.0 ? $"{s * 1000:0} ms" : (visible < 20 ? $"{s:0.000} s" : $"{s:0.0} s");
+    }
+
+    private string SpanLabel
+    {
+        get
+        {
+            double s = _view.Span * TotalSeconds;
+            return s < 1.0 ? $"{s * 1000:0} ms" : $"{s:0.00} s";
+        }
+    }
+
+    /// <summary>Fenêtre minimale : sous ~64 frames, il n'y a plus rien à voir.</summary>
+    private double MinViewSpan()
+    {
+        if (_header?.Wav is not { } w) return ViewWindow.DefaultMinSpan;
+        int frames = PcmCodec.FrameCount(w.DataLength, w);
+        return frames > 0 ? Math.Max(ViewWindow.DefaultMinSpan, 64.0 / frames) : ViewWindow.DefaultMinSpan;
+    }
+
+    private double Nyquist => _header?.Wav is { } w ? FrequencyScale.Nyquist(w) : 22050;
+    private int BandLo => Math.Min(_bandLow, _bandHigh);
+    private int BandHi => Math.Max(_bandLow, _bandHigh);
+    private double LowHz => FrequencyScale.SliderToHz(BandLo, Nyquist);
+    private double HighHz => FrequencyScale.SliderToHz(BandHi, Nyquist);
+    private bool BandIsFull => BandLo == 0 && BandHi == FrequencyScale.SliderMax;
+
+    /// <summary>Remplissage de la piste d'un slider, pour la variable CSS --pct.</summary>
+    private static string Pct(int value, int min, int max)
+    {
+        if (max <= min) return "0%";
+        double t = (value - (double)min) / (max - min);
+        return (Math.Clamp(t, 0, 1) * 100).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "%";
+    }
+
+    // ---------- chargement ----------
+
+    private async Task OnFileSelected(InputFileChangeEventArgs e)
+    {
+        _error = null;
+        try
+        {
+            var file = e.File;
+            await using var stream = file.OpenReadStream(MaxBytes);
+            var buffer = await FileBuffer.LoadAsync(file.Name, stream, MaxBytes);
+            var header = MediaProbe.Probe(buffer.Original);
+
+            if (header.Wav is null)
+            {
+                _error = "Seul le WAV PCM est supporté. Ce fichier n'a pas pu être lu comme tel.";
+                await ClearAsync();
+                return;
+            }
+
+            _buffer = buffer;
+            _header = header;
+            _journal = new OperationJournal(_buffer);
+            _totalChanged = 0;
+            _regionStart = 0;
+            _regionEnd = 1;
+            _view = ViewWindow.Full;
+            _activeTrack = "orig";
+            _loopWindow = null;
+            _status = "Fichier chargé.";
+            ExtractWaves();
+            _redraw = true;
+
+            await JS.InvokeVoidAsync("dataBender.reset");
+            await SendAudioAsync("orig", _buffer.Original.ToArray());
+            _destAudioStale = true;
+        }
+        catch (Exception ex)
+        {
+            _error = $"Chargement impossible : {ex.Message}";
+            await ClearAsync();
+        }
+    }
+
+    private async Task ClearAsync()
+    {
+        _buffer = null;
+        _journal = null;
+        _header = null;
+        _origWave = _currWave = null;
+        _diff = null;
+        _spectro = null;
+        await JS.InvokeVoidAsync("dataBender.reset");
+    }
+
+    // ---------- destruction ----------
+
+    private async Task ApplyPass()
+    {
+        if (_buffer is null || _journal is null) return;
+
+        _opts.Density = _densityPct / 100.0;
+        _opts.RegionStart = RegionLo;
+        _opts.RegionEnd = RegionHi;
+        _opts.Seed = _seedFixed ? _seedValue : null;
+        _opts.XorMask = (byte)_xorMask;
+        _opts.FixedValue = (byte)_fixedVal;
+        _opts.LowHz = LowHz;
+        _opts.HighHz = HighHz;
+
+        var batch = DestructionEngine.BuildBatch(_buffer, _opts, _header);
+        if (batch.EditCount == 0)
+        {
+            _status = "Aucun bloc touché — augmente la densité ou élargis la zone.";
+            return;
+        }
+        _journal.Apply(batch);
+        _totalChanged += batch.BytesChanged;
+        _status = $"{batch.Label} → {batch.EditCount} plage(s), {Fmt(batch.BytesChanged)}.";
+        await RefreshCurrentAsync();
+
+        // se replacer juste avant le premier octet détruit, pour entendre la transition
+        var wav = _header!.Wav!;
+        double total = _header.Duration?.TotalSeconds ?? 0;
+        double pos = Playback.PreRollPosition(wav, batch.FirstOffset, PreRollSeconds);
+        _loopWindow = Playback.LoopFraction(wav, batch.FirstOffset, batch.LastOffset, PreRollSeconds, total);
+
+        if (_loopEnabled)
+        {
+            await JS.InvokeVoidAsync("dataBender.setLoop", new { start = _loopWindow.Value.Start, end = _loopWindow.Value.End });
+            _status += $" Boucle {(_loopWindow.Value.Start * total).ToString("0.0")}–{(_loopWindow.Value.End * total).ToString("0.0")} s.";
+        }
+        else
+        {
+            await JS.InvokeVoidAsync("dataBender.seekFraction", Playback.PreRollFraction(wav, batch.FirstOffset, PreRollSeconds, total));
+            _status += $" Lecture à {pos.ToString("0.0")} s.";
+        }
+
+        // précharger la piste détruite pour que le clic droit bascule sans latence
+        if (_buffer.Length <= AudioPreloadLimit)
+            await EnsureDestAudio();
+    }
+
+    private async Task Undo()
+    {
+        if (_journal?.Undo() is { } b)
+        {
+            _totalChanged -= b.BytesChanged;
+            _status = "Annulé.";
+            await RefreshCurrentAsync();
+        }
+    }
+
+    private async Task Redo()
+    {
+        if (_journal?.Redo() is { } b)
+        {
+            _totalChanged += b.BytesChanged;
+            _status = "Rétabli.";
+            await RefreshCurrentAsync();
+        }
+    }
+
+    private async Task ResetAll()
+    {
+        _journal?.ResetAll();
+        _totalChanged = 0;
+        _status = "Retour à l'original.";
+        await RefreshCurrentAsync();
+    }
+
+    private async Task Export()
+    {
+        if (_buffer is null) return;
+        var bytes = _buffer.SnapshotCurrent();
+        var name = System.IO.Path.GetFileNameWithoutExtension(_buffer.FileName) + "_databent.wav";
+        using var streamRef = new DotNetStreamReference(new MemoryStream(bytes));
+        await JS.InvokeVoidAsync("dataBender.download", name, streamRef);
+        _status = $"Exporté : {name}";
+    }
+
+    // ---------- lecture ----------
+
+    private Task PlayOriginal() => JS.InvokeVoidAsync("dataBender.toggle", "orig").AsTask();
+
+    private Task PlayDestroyed() => JS.InvokeVoidAsync("dataBender.toggle", "dest").AsTask();
+
+    /// <summary>Appelé par le JS quand il a besoin de la piste détruite et ne l'a pas.</summary>
+    [JSInvokable]
+    public async Task EnsureDestAudio()
+    {
+        if (_buffer is null) return;
+        await SendAudioAsync("dest", _buffer.SnapshotCurrent());
+        _destAudioStale = false;
+    }
+
+    private async Task SendAudioAsync(string kind, byte[] bytes)
+    {
+        using var streamRef = new DotNetStreamReference(new MemoryStream(bytes));
+        await JS.InvokeVoidAsync("dataBender.setAudio", kind, streamRef);
+    }
+
+    [JSInvokable]
+    public void OnRegionChanged(double start, double end)
+    {
+        _regionStart = Math.Clamp(start, 0, 1);
+        _regionEnd = Math.Clamp(end, 0, 1);
+        StateHasChanged();
+    }
+
+    // ---------- zoom temporel ----------
+
+    /// <summary>Molette : zoome autour du point sous le curseur.</summary>
+    [JSInvokable]
+    public void OnZoom(double anchor, double factor)
+    {
+        _view = _view.ZoomAt(anchor, factor, MinViewSpan());
+        Rescan();
+    }
+
+    [JSInvokable]
+    public void OnPan(double delta)
+    {
+        _view = _view.PanBy(delta);
+        Rescan();
+    }
+
+    /// <summary>Mini-carte : recentre la fenêtre sans changer l'échelle.</summary>
+    [JSInvokable]
+    public void OnRecentre(double fileFraction)
+    {
+        _view = _view.CenteredOn(fileFraction);
+        Rescan();
+    }
+
+    private void ZoomIn() { _view = _view.ZoomAt(_view.Start + _view.Span / 2, 2.0, MinViewSpan()); Rescan(); }
+    private void ZoomOut() { _view = _view.ZoomAt(_view.Start + _view.Span / 2, 0.5, MinViewSpan()); Rescan(); }
+    private void ZoomAll() { _view = ViewWindow.Full; Rescan(); }
+
+    /// <summary>Cadre la vue sur la zone ciblée, avec une marge pour voir ses bords.</summary>
+    private void ZoomRegion()
+    {
+        double lo = RegionLo, hi = RegionHi;
+        double margin = Math.Max((hi - lo) * 0.08, MinViewSpan());
+        _view = new ViewWindow(lo - margin, hi + margin);
+        Rescan();
+    }
+
+    /// <summary>Recalcule ce qui dépend de la fenêtre visible. Les octets ne bougent pas.</summary>
+    private void Rescan()
+    {
+        if (_buffer is null || _header?.Wav is null) return;
+        _origWave = Waveform.Extract(_buffer.Original, _header.Wav, Buckets, _view);
+        _currWave = Waveform.Extract(_buffer.Current, _header.Wav, Buckets, _view);
+        _spectro = Spectrogram.Compute(_buffer.Current, _header.Wav, SpectroColumns, SpectroRows, _view);
+        RecomputeDiff();
+        _redraw = true;
+        StateHasChanged();
+    }
+
+    private Task OnBandChanged() => JS.InvokeVoidAsync("dataBender.setBand", new
+    {
+        low = FrequencyScale.Position(LowHz, Nyquist),
+        high = FrequencyScale.Position(HighHz, Nyquist)
+    }).AsTask();
+
+    private async Task OnLoopToggled(ChangeEventArgs e)
+    {
+        _loopEnabled = e.Value is true;
+        if (_loopEnabled && _loopWindow is { } lw)
+            await JS.InvokeVoidAsync("dataBender.setLoop", new { start = lw.Start, end = lw.End });
+        else
+            await JS.InvokeVoidAsync("dataBender.setLoop", (object?)null);
+    }
+
+    [JSInvokable]
+    public void OnActiveChanged(string kind)
+    {
+        _activeTrack = kind;
+        StateHasChanged();
+    }
+
+    [JSInvokable]
+    public void OnPlaybackChanged(string kind, bool playing, string problem)
+    {
+        if (kind == "orig") _origPlaying = playing; else _destPlaying = playing;
+        if (!string.IsNullOrEmpty(problem))
+            _status = "Lecture impossible : le header audio a été détruit, le fichier n'est plus décodable.";
+        StateHasChanged();
+    }
+
+    // ---------- visualisation ----------
+
+    private void ExtractWaves()
+    {
+        if (_buffer is null || _header?.Wav is null) { _origWave = _currWave = null; _diff = null; _spectro = null; _overview = null; return; }
+        _overview = Waveform.Extract(_buffer.Original, _header.Wav, OverviewBuckets, ViewWindow.Full);
+        _overviewDirty = true;
+        _origWave = Waveform.Extract(_buffer.Original, _header.Wav, Buckets, _view);
+        _currWave = Waveform.Extract(_buffer.Current, _header.Wav, Buckets, _view);
+        _spectro = Spectrogram.Compute(_buffer.Current, _header.Wav, SpectroColumns, SpectroRows, _view);
+        RecomputeDiff();
+        RecomputeChangedShare();
+    }
+
+    private async Task RefreshCurrentAsync()
+    {
+        if (_buffer is null || _header?.Wav is null) return;
+        _currWave = Waveform.Extract(_buffer.Current, _header.Wav, Buckets, _view);
+        _spectro = Spectrogram.Compute(_buffer.Current, _header.Wav, SpectroColumns, SpectroRows, _view);
+        RecomputeDiff();
+        RecomputeChangedShare();
+        _redraw = true;
+
+        // le rendu détruit a changé : l'audio en cache ne vaut plus rien
+        _destAudioStale = true;
+        await JS.InvokeVoidAsync("dataBender.invalidate", "dest");
+    }
+
+    /// <summary>Piste de diff, limitée à la fenêtre visible et alignée sur les courbes.</summary>
+    private void RecomputeDiff()
+    {
+        if (_buffer is null || _header?.Wav is not { } w) { _diff = null; return; }
+        int from = w.DataOffset + (int)(_view.Start * w.DataLength);
+        int len = Math.Max(1, (int)(_view.Span * w.DataLength));
+        _diff = DiffMap.Compute(_buffer.Original, _buffer.Current, Buckets, from, len);
+    }
+
+    /// <summary>
+    /// Part du fichier modifiée, sur le fichier entier. Recalculée seulement quand les
+    /// octets changent : la refaire à chaque cran de zoom relirait tout le buffer.
+    /// </summary>
+    private void RecomputeChangedShare()
+    {
+        if (_buffer is null || _header?.Wav is not { } w) { _changedPct = 0; return; }
+        var whole = DiffMap.Compute(_buffer.Original, _buffer.Current, 1, w.DataOffset, w.DataLength);
+        _changedPct = whole.Length > 0 ? whole[0] * 100.0 : 0;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _selfRef = DotNetObjectReference.Create(this);
+            await JS.InvokeVoidAsync("dataBender.init", _selfRef);
+        }
+
+        if (_redraw && _diff is not null)
+        {
+            _redraw = false;
+            await JS.InvokeVoidAsync("dataBender.render", new
+            {
+                origMin = _origWave?.Min,
+                origMax = _origWave?.Max,
+                destMin = _currWave?.Min,
+                destMax = _currWave?.Max,
+                diff = _diff,
+                region = new { start = RegionLo, end = RegionHi },
+                view = new { start = _view.Start, end = _view.End },
+                // la silhouette du fichier ne bouge pas au zoom : inutile de la renvoyer
+                overview = _overviewDirty && _overview is not null
+                    ? new { min = _overview.Min, max = _overview.Max }
+                    : null,
+                spectro = _spectro is null ? null : new { cells = _spectro.Cells, columns = _spectro.Columns, rows = _spectro.Rows },
+                band = new
+                {
+                    low = FrequencyScale.Position(LowHz, Nyquist),
+                    high = FrequencyScale.Position(HighHz, Nyquist)
+                },
+                loop = _loopEnabled && _loopWindow is { } lw ? new { start = lw.Start, end = lw.End } : null
+            });
+            _overviewDirty = false;
+        }
+    }
+
+    public void Dispose() => _selfRef?.Dispose();
+
+    private static string OperatorLabel(DestructionOperator op) => op switch
+    {
+        DestructionOperator.Zero => "Zéro (trous)",
+        DestructionOperator.Fixed => "Valeur fixe",
+        DestructionOperator.Xor => "XOR (bruit réversible)",
+        DestructionOperator.BitShift => "Rotation de bits",
+        DestructionOperator.Reverse => "Inversion du bloc",
+        DestructionOperator.ShiftBlock => "Écho / traînée",
+        DestructionOperator.DuplicateBlock => "Répétition de motif",
+        _ => op.ToString()
+    };
+
+    private static string Fmt(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} o";
+        if (bytes < 1024 * 1024) return $"{bytes / 1024.0:0.0} Ko";
+        return $"{bytes / (1024.0 * 1024.0):0.0} Mo";
+    }
+}
