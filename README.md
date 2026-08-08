@@ -162,6 +162,33 @@ premier lancement, Gatekeeper affichera *« développeur non identifié »* — 
 droit → *Ouvrir* une fois, ou *Réglages Système → Confidentialité et sécurité*.
 Comportement normal pour n'importe quelle app compilée localement.
 
+### App Windows
+
+Même code, aucune adaptation : `Program.cs` ne contient rien de spécifique à
+une plateforme, et Photino.NET s'appuie sur **WebView2** (Edge Chromium) comme
+moteur de rendu — l'équivalent Windows de WKWebView. `Photino.Native` fournit
+`WebView2Loader.dll` (le chargeur), pas le runtime WebView2 complet : il est
+déjà présent nativement sur Windows 11 et sur la quasi-totalité des Windows 10
+(installé avec Edge / via Windows Update). Rien à embarquer côté DataBender.
+
+```bash
+dotnet publish src/DataBender.Desktop -c Release -r win-x64 --self-contained
+```
+
+(`win-arm64` pour un Windows sur ARM, type Surface.) Contrairement à macOS,
+pas de structure `.app` à assembler : `bin/Release/net9.0/win-x64/publish/`
+contient directement `DataBender.exe` prêt à distribuer (zipper le dossier).
+La cible `BuildMacAppBundle` est explicitement limitée aux RID `osx-*`, donc
+ignorée ici.
+
+> **Non testé à l'exécution.** Ces binaires sont **cross-compilés depuis macOS**
+> — `dotnet publish` réussit et produit tous les fichiers attendus (`.exe` +
+> `Photino.Native.dll` + `WebView2Loader.dll`), mais il n'y a aucune machine
+> Windows dans cet environnement pour vérifier que l'app se lance et fonctionne
+> réellement. Contrairement au build macOS (vérifié à l'exécution à de
+> nombreuses reprises), la confiance ici s'arrête à « ça compile et s'assemble
+> correctement ».
+
 ### Le cœur
 
 - **`FileBuffer`** — charge le fichier en RAM avec un cap (200 Mo par défaut) et

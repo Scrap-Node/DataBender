@@ -7,7 +7,13 @@
     <Nullable>enable</Nullable>
     <RootNamespace>DataBender.Desktop</RootNamespace>
 
-    <RuntimeIdentifiers>osx-arm64;osx-x64</RuntimeIdentifiers>
+    <!-- Windows : Photino.NET s'appuie sur WebView2 (Edge Chromium) comme
+         moteur de rendu interne, exactement comme WKWebView sur macOS.
+         WebView2Loader.dll est fourni par Photino.Native ; le runtime
+         WebView2 lui-même est déjà présent nativement sur Windows 11 et sur
+         la quasi-totalité des Windows 10 (installé avec Edge / Windows
+         Update) — rien à embarquer côté DataBender. -->
+    <RuntimeIdentifiers>osx-arm64;osx-x64;win-x64;win-arm64</RuntimeIdentifiers>
     <UseAppHost>true</UseAppHost>
     <AssemblyName>DataBender</AssemblyName>
   </PropertyGroup>
