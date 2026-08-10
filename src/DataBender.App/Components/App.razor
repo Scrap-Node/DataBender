@@ -5,14 +5,20 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <base href="/" />
-    <!-- Home.razor, ses styles et son JS vivent dans DataBender.UI (bibliothèque
-         partagée entre l'app web et l'app desktop) : leurs assets sont donc
-         exposés sous le préfixe _content/DataBender.UI/, jamais en chemin nu —
-         un chemin nu ici a déjà produit un 404 silencieux laissant
-         `window.dataBender` undefined selon l'hôte qui sert cette page. -->
-    <link rel="preload" href="@Assets["_content/DataBender.UI/fonts/montserrat-latin.woff2"]" as="font" type="font/woff2" crossorigin />
-    <link rel="stylesheet" href="@Assets["_content/DataBender.UI/app.css"]" />
+    <!-- Home.razor et son JS vivent dans DataBender.UI (bibliothèque partagée
+         entre l'app web et l'app desktop) : ses assets sont donc exposés sous
+         le préfixe _content/DataBender.UI/, jamais en chemin nu — un chemin
+         nu ici a déjà produit un 404 silencieux laissant `window.dataBender`
+         undefined selon l'hôte qui sert cette page. Les tokens et la coquille
+         (app.css, chrome.css) viennent en revanche de DataGlitchCore.Ui,
+         partagée avec DataMosher — donc sous _content/DataGlitchCore.Ui/. -->
+    <link rel="stylesheet" href="@Assets["_content/DataGlitchCore.Ui/app.css"]" />
+    <link rel="stylesheet" href="@Assets["_content/DataGlitchCore.Ui/chrome.css"]" />
     <link rel="stylesheet" href="@Assets["DataBender.App.styles.css"]" />
+    <!-- Bloquant, sans defer : l'attribut data-scrap-theme doit être posé
+         sur <html> avant le premier rendu, sinon la page flashe en clair
+         puis bascule. -->
+    <script src="@Assets["_content/DataGlitchCore.Ui/js/theme.js"]"></script>
     <ImportMap />
     <link rel="icon" type="image/png" href="@Assets["favicon.png"]" />
     <HeadOutlet />

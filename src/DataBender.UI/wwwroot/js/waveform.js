@@ -203,9 +203,9 @@ window.dataBender = {
     },
 
     _draw(p) {
-        // gris chaud pour l'intact, ambre pour l'abîmé — jamais l'inverse
-        if (p.origMin) this._drawWave('origCanvas', p.origMin, p.origMax, '124,118,110');
-        if (p.destMin) this._drawWave('destCanvas', p.destMin, p.destMax, '250,167,39');
+        // trace neutre pour l'intact, trace cuivre pour l'abîmé — jamais l'inverse
+        if (p.origMin) this._drawWave('origCanvas', p.origMin, p.origMax, '--scrap-trace');
+        if (p.destMin) this._drawWave('destCanvas', p.destMin, p.destMax, '--scrap-trace-hot');
         if (p.diff) this._drawDiff('diffCanvas', p.diff);
         if (p.spectro) this._drawSpectro('spectroCanvas', p.spectro);
         this._applyBand(p.band);
@@ -223,18 +223,38 @@ window.dataBender = {
         const cols = spectro.columns, rows = spectro.rows;
         if (!cols || !rows || cells.length < cols * rows) return;
 
+        // Rampe 3 arrêts (plancher → cuivre → crête), construite UNE FOIS par
+        // dessin plutôt qu'un getComputedStyle par pixel : cells ne contient
+        // que 256 valeurs possibles (un byte), donc une LUT de 256 entrées
+        // couvre l'intégralité du domaine. Elle s'inverse en thème clair
+        // (plancher = papier, crête = encre) — d'où trois tokens plutôt
+        // qu'une rampe par canal codée en dur.
+        const s0 = scrapTheme.rgb('--scrap-spectro-0');
+        const s1 = scrapTheme.rgb('--scrap-spectro-1');
+        const s2 = scrapTheme.rgb('--scrap-spectro-2');
+        const lut = new Uint8Array(256 * 3);
+        for (let i = 0; i < 256; i++) {
+            // Exposants conservés de la rampe ambre d'origine : sans eux le
+            // plancher de bruit remonte et le spectrogramme devient un aplat
+            // sans structure lisible.
+            const t = Math.pow(i / 255, 1.6);
+            const seg = t < 0.5 ? 0 : 1;
+            const u = seg === 0 ? Math.pow(t * 2, 1.4) : (t - 0.5) * 2;
+            const a = seg === 0 ? s0 : s1, b = seg === 0 ? s1 : s2;
+            lut[i * 3] = a[0] + (b[0] - a[0]) * u;
+            lut[i * 3 + 1] = a[1] + (b[1] - a[1]) * u;
+            lut[i * 3 + 2] = a[2] + (b[2] - a[2]) * u;
+        }
+
         const img = ctx.createImageData(cols, rows);
         for (let c = 0; c < cols; c++) {
             for (let r = 0; r < rows; r++) {
-                const v = cells[c * rows + r] / 255;
+                const v = cells[c * rows + r];
                 // ligne 0 = grave => dessinée en bas
                 const px = ((rows - 1 - r) * cols + c) * 4;
-                // Rampe noir → brun → ambre → crème. Les exposants sont volontairement
-                // élevés : en dessous, le plancher de bruit remonte et le spectrogramme
-                // devient un aplat orange sans structure lisible.
-                img.data[px] = Math.floor(8 + 247 * Math.pow(v, 1.3));
-                img.data[px + 1] = Math.floor(7 + 160 * Math.pow(v, 2.2));
-                img.data[px + 2] = Math.floor(6 + 120 * Math.pow(v, 5.5));
+                img.data[px] = lut[v * 3];
+                img.data[px + 1] = lut[v * 3 + 1];
+                img.data[px + 2] = lut[v * 3 + 2];
                 img.data[px + 3] = 255;
             }
         }
@@ -269,7 +289,7 @@ window.dataBender = {
             const { ctx, w, h } = p;
             const { min, max } = this._overview;
             const n = min.length, mid = h / 2;
-            ctx.fillStyle = 'rgba(124,118,110,0.85)';
+            ctx.fillStyle = scrapTheme.rgba('--scrap-trace', 0.85);
             ctx.beginPath();
             ctx.moveTo(0, mid);
             for (let i = 0; i < n; i++) ctx.lineTo((i / n) * w, mid - max[i] * mid);
@@ -356,18 +376,20 @@ window.dataBender = {
         return { ctx, w, h };
     },
 
-    _drawWave(id, min, max, rgb) {
+    // token : nom de custom property ('--scrap-trace' / '--scrap-trace-hot'),
+    // pas un triplet "r,g,b" — voir les deux appels dans _draw ci-dessus.
+    _drawWave(id, min, max, token) {
         const p = this._prep(id);
         if (!p) return;
         const { ctx, w, h } = p;
         const mid = h / 2;
 
-        ctx.strokeStyle = 'rgba(83,83,83,0.35)';
+        ctx.strokeStyle = scrapTheme.color('--scrap-screen-line');
         ctx.lineWidth = 1;
         ctx.beginPath(); ctx.moveTo(0, mid); ctx.lineTo(w, mid); ctx.stroke();
 
         const n = min.length;
-        ctx.fillStyle = `rgba(${rgb},0.92)`;
+        ctx.fillStyle = scrapTheme.rgba(token, 0.92);
         ctx.beginPath();
         ctx.moveTo(0, mid);
         for (let i = 0; i < n; i++) ctx.lineTo((i / n) * w, mid - max[i] * mid);
@@ -382,15 +404,21 @@ window.dataBender = {
         const { ctx, w, h } = p;
         const n = diff.length;
         const bw = Math.max(1, w / n + 0.6);
+        // Cuivre sourd quand c'est léger, cuivre franc quand c'est massif. Les
+        // deux bornes sont des tokens et non une rampe codée en dur : le sens
+        // de la rampe s'inverse selon le thème (sur papier, "plus de dégâts"
+        // veut dire plus SOMBRE ; sur la plaque noire, plus CLAIR). Hissées
+        // hors de la boucle : un getComputedStyle par colonne serait ruineux.
+        const lo = scrapTheme.rgb('--scrap-diff-lo');
+        const hi = scrapTheme.rgb('--scrap-diff-hi');
         for (let i = 0; i < n; i++) {
             const d = Math.min(1, Math.max(0, diff[i]));
             if (d <= 0) continue;
             const x = (i / n) * w;
             const bh = Math.max(2, d * h);
-            // brun sourd quand c'est léger, ambre franc quand c'est massif
-            const r = Math.floor(150 + 100 * d);
-            const g = Math.floor(80 + 87 * d);
-            const b = Math.floor(30 + 9 * d);
+            const r = Math.round(lo[0] + (hi[0] - lo[0]) * d);
+            const g = Math.round(lo[1] + (hi[1] - lo[1]) * d);
+            const b = Math.round(lo[2] + (hi[2] - lo[2]) * d);
             ctx.fillStyle = `rgba(${r},${g},${b},${0.42 + 0.58 * d})`;
             ctx.fillRect(x, h - bh, bw, bh);
         }
@@ -617,3 +645,14 @@ window.dataBender = {
         URL.revokeObjectURL(url);
     }
 };
+
+// Le CSS bascule en silence (basculement système, ou bouton .theme-toggle) :
+// sans cet abonnement, waveform/spectrogramme/diff garderaient l'ancienne
+// palette jusqu'au prochain redimensionnement. window.dataBender est un
+// objet distinct de window.dataGlitch (pas de squelette partagé chargé ici,
+// voir le commentaire de tête de fichier) : il lui faut son propre abonnement.
+scrapTheme.onChange(() => {
+    if (window.dataBender._last && typeof window.dataBender.render === 'function') {
+        window.dataBender.render(window.dataBender._last);
+    }
+});
