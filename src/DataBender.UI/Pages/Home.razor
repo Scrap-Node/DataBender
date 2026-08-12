@@ -49,10 +49,24 @@
                             }
                             @if (_buffer.Truncated)
                             {
-                                <span class="warn">Tronqué au cap RAM (200 Mo)</span>
+                                <span class="warn">Tronqué au cap RAM (@_maxBytesMb Mo)</span>
                             }
                         </div>
                     }
+
+                    <div class="ctl">
+                        <div class="ctl-top">
+                            <span class="ctl-name">Cap RAM</span>
+                            <span class="ctl-val">@_maxBytesMb Mo</span>
+                        </div>
+                        <div class="sld">
+                            <span class="lim">50</span>
+                            <input type="range" min="50" max="@MaxBytesMbCeiling" step="50" style="--pct:@Pct(_maxBytesMb, 50, MaxBytesMbCeiling)"
+                                   @bind="_maxBytesMb" @bind:event="oninput" />
+                            <span class="lim">@MaxBytesMbCeiling</span>
+                        </div>
+                        <div class="note">S'applique au prochain chargement. Coût mémoire réel : le double du cap (original + version détruite).</div>
+                    </div>
                 </div>
             </section>
 
@@ -396,8 +410,9 @@
 @code {
     private FileBuffer? _buffer;
     private OperationJournal? _journal;
-    private HeaderInfo? _header;
+    private WavHeader? _header;
     private readonly DestructionOptions _opts = new();
+    private readonly BandSelection _band = new();
 
     private WaveformData? _origWave;
     private WaveformData? _currWave;
@@ -425,7 +440,15 @@
     private const int OverviewBuckets = 420;
     private const int SpectroColumns = 480;
     private const int SpectroRows = 128;
-    private const long MaxBytes = 200L * 1024 * 1024;
+
+    /// <summary>Cap RAM réglable par le curseur du module Source, en Mo.
+    /// Le défaut reprend celui de <see cref="FileBuffer"/> ; le plafond est
+    /// la vraie limite d'indexation (<see cref="FileBuffer.MaxSupportedBytes"/>),
+    /// ramenée au multiple de 50 immédiatement inférieur pour tomber pile sur
+    /// une valeur du curseur.</summary>
+    private int _maxBytesMb = (int)(FileBuffer.DefaultMaxBytes / (1024 * 1024));
+    private static readonly int MaxBytesMbCeiling = (int)(FileBuffer.MaxSupportedBytes / (1024 * 1024) / 50 * 50);
+    private long MaxBytes => _maxBytesMb * 1024L * 1024L;
 
     // Au-delà de cette taille on ne précharge plus la piste détruite après chaque
     // passe : le transfert coûterait plus cher que le confort du swap instantané.
@@ -516,7 +539,7 @@
         {
             var file = e.File;
             await using var stream = file.OpenReadStream(MaxBytes);
-            var buffer = await FileBuffer.LoadAsync(file.Name, stream, MaxBytes);
+            var buffer = await FileBuffer.LoadAsync(file.Name, stream, MaxBytes, expectedLength: file.Size);
             var header = MediaProbe.Probe(buffer.Original);
 
             if (header.Wav is null)
@@ -573,10 +596,10 @@
         _opts.Seed = _seedFixed ? _seedValue : null;
         _opts.XorMask = (byte)_xorMask;
         _opts.FixedValue = (byte)_fixedVal;
-        _opts.LowHz = LowHz;
-        _opts.HighHz = HighHz;
+        _band.LowHz = LowHz;
+        _band.HighHz = HighHz;
 
-        var batch = DestructionEngine.BuildBatch(_buffer, _opts, _header);
+        var batch = AudioDestruction.BuildBatch(_buffer, _opts, _band, _header);
         if (batch.EditCount == 0)
         {
             _status = "Aucun bloc touché — augmente la densité ou élargis la zone.";

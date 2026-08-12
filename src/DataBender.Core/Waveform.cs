@@ -1,3 +1,5 @@
+using DataGlitchCore.Core;
+
 namespace DataBender.Core;
 
 /// <summary>Enveloppe min/max par colonne, prête à dessiner sur un canvas (valeurs en [-1, 1]).</summary>

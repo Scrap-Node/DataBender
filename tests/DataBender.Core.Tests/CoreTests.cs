@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Text;
 using DataBender.Core;
+using DataGlitchCore.Core;
 using Xunit;
 
 namespace DataBender.Core.Tests;
@@ -25,121 +26,29 @@ public class CoreTests
         return ms.ToArray();
     }
 
-    // ---- FileBuffer ----
-
-    [Fact]
-    public void FileBuffer_Truncates_At_Cap()
+    /// <summary>Même WAV, mais avec un chunk "LIST INFO" (un "INAM" dedans) inséré
+    /// entre "fmt " et "data" — le cas fréquent des WAV exportés par les DAW,
+    /// que l'ancien parseur "à plat" n'aurait pas su franchir sans s'y perdre.</summary>
+    private static byte[] BuildWavWithListInfo(short[] samples, int sampleRate = 8000)
     {
-        var data = new byte[1000];
-        var buf = FileBuffer.Load("x.bin", new MemoryStream(data), maxBytes: 256);
-        Assert.True(buf.Truncated);
-        Assert.Equal(256, buf.Length);
-    }
+        int dataLen = samples.Length * 2;
+        var ms = new MemoryStream();
+        void Ascii(string s) => ms.Write(Encoding.ASCII.GetBytes(s));
+        void I32(int v) { Span<byte> b = stackalloc byte[4]; BinaryPrimitives.WriteInt32LittleEndian(b, v); ms.Write(b); }
+        void I16(short v) { Span<byte> b = stackalloc byte[2]; BinaryPrimitives.WriteInt16LittleEndian(b, v); ms.Write(b); }
 
-    [Fact]
-    public void FileBuffer_Keeps_Original_Untouched()
-    {
-        var buf = FileBuffer.FromBytes("x.bin", new byte[] { 1, 2, 3, 4 });
-        buf.Write(1, new byte[] { 9, 9 });
-        Assert.Equal(new byte[] { 1, 2, 3, 4 }, buf.Original.ToArray());
-        Assert.Equal(new byte[] { 1, 9, 9, 4 }, buf.Current.ToArray());
-    }
+        byte[] title = Encoding.ASCII.GetBytes("test\0"); // taille impaire → 1 octet de bourrage
+        int inamSize = 8 + title.Length + (title.Length % 2);
+        int listSize = 4 + inamSize; // FourCC de sous-type "INFO" + le chunk INAM
 
-    // ---- Journal ----
-
-    [Fact]
-    public void Journal_Apply_Undo_Redo_RoundTrips()
-    {
-        var buf = FileBuffer.FromBytes("x.bin", new byte[] { 10, 20, 30, 40, 50 });
-        var journal = new OperationJournal(buf);
-        var batch = new DestructionBatch("t", new[]
-        {
-            new ByteEdit(1, new byte[] { 20 }, new byte[] { 200 }),
-            new ByteEdit(3, new byte[] { 40 }, new byte[] { 240 }),
-        });
-
-        journal.Apply(batch);
-        Assert.Equal(new byte[] { 10, 200, 30, 240, 50 }, buf.Current.ToArray());
-
-        journal.Undo();
-        Assert.Equal(new byte[] { 10, 20, 30, 40, 50 }, buf.Current.ToArray());
-        Assert.True(journal.CanRedo);
-
-        journal.Redo();
-        Assert.Equal(new byte[] { 10, 200, 30, 240, 50 }, buf.Current.ToArray());
-    }
-
-    // ---- Engine ----
-
-    [Fact]
-    public void Engine_Is_Reproducible_With_Seed()
-    {
-        var opts = new DestructionOptions { Seed = 42, Density = 0.5, BlockSize = 4, Operator = DestructionOperator.Xor };
-
-        var a = FileBuffer.FromBytes("x", Enumerable.Range(0, 400).Select(i => (byte)i).ToArray());
-        var b = FileBuffer.FromBytes("x", Enumerable.Range(0, 400).Select(i => (byte)i).ToArray());
-
-        var batchA = DestructionEngine.BuildBatch(a, opts);
-        var batchB = DestructionEngine.BuildBatch(b, opts);
-
-        Assert.Equal(batchA.EditCount, batchB.EditCount);
-        Assert.True(batchA.EditCount > 0);
-        for (int i = 0; i < batchA.EditCount; i++)
-        {
-            Assert.Equal(batchA.Edits[i].Offset, batchB.Edits[i].Offset);
-            Assert.Equal(batchA.Edits[i].NewBytes, batchB.Edits[i].NewBytes);
-        }
-    }
-
-    [Fact]
-    public void Engine_ProtectHeader_Skips_Payload_Start()
-    {
-        var wav = BuildWav(Enumerable.Repeat((short)1000, 200).ToArray());
-        var buf = FileBuffer.FromBytes("s.wav", wav);
-        var header = MediaProbe.Probe(buf.Original);
-        Assert.NotNull(header.Wav);
-
-        var opts = new DestructionOptions { Seed = 1, Density = 1.0, BlockSize = 8, ProtectHeader = true };
-        var batch = DestructionEngine.BuildBatch(buf, opts, header);
-
-        Assert.All(batch.Edits, e => Assert.True(e.Offset >= header.PayloadStart));
-    }
-
-    [Fact]
-    public void Engine_Xor_Then_Xor_Restores_Bytes()
-    {
-        var buf = FileBuffer.FromBytes("x", Enumerable.Range(0, 128).Select(i => (byte)i).ToArray());
-        var journal = new OperationJournal(buf);
-        var opts = new DestructionOptions { Seed = 7, Density = 1.0, BlockSize = 8, Operator = DestructionOperator.Xor, XorMask = 0xAA };
-
-        journal.Apply(DestructionEngine.BuildBatch(buf, opts));
-        Assert.NotEqual(buf.Original.ToArray(), buf.Current.ToArray());
-        journal.Apply(DestructionEngine.BuildBatch(buf, opts)); // XOR involutif
-        Assert.Equal(buf.Original.ToArray(), buf.Current.ToArray());
-    }
-
-    // ---- DiffMap ----
-
-    [Fact]
-    public void DiffMap_Reports_Exact_Changed_Fraction()
-    {
-        var original = new byte[100];
-        var current = new byte[100];
-        // 1re moitié entièrement modifiée, 2e moitié intacte
-        for (int i = 0; i < 50; i++) current[i] = 0xFF;
-
-        var diff = DiffMap.Compute(original, current, buckets: 2);
-
-        Assert.Equal(1f, diff[0]);
-        Assert.Equal(0f, diff[1]);
-    }
-
-    [Fact]
-    public void DiffMap_Is_Zero_When_Identical()
-    {
-        var data = Enumerable.Range(0, 64).Select(i => (byte)i).ToArray();
-        var diff = DiffMap.Compute(data, (byte[])data.Clone(), buckets: 8);
-        Assert.All(diff, d => Assert.Equal(0f, d));
+        Ascii("RIFF"); I32(4 + 24 + (8 + listSize) + 8 + dataLen); Ascii("WAVE");
+        Ascii("fmt "); I32(16); I16(1); I16(1); I32(sampleRate); I32(sampleRate * 2); I16(2); I16(16);
+        Ascii("LIST"); I32(listSize);
+        Ascii("INFO");
+        Ascii("INAM"); I32(title.Length); ms.Write(title); if (title.Length % 2 != 0) ms.WriteByte(0);
+        Ascii("data"); I32(dataLen);
+        foreach (var s in samples) I16(s);
+        return ms.ToArray();
     }
 
     // ---- Playback / pré-roll ----
@@ -197,86 +106,7 @@ public class CoreTests
         Assert.Equal(120, batch.FirstOffset);
     }
 
-    // ---- Zoom temporel ----
-
-    [Fact]
-    public void View_Zoom_Keeps_The_Anchor_Under_The_Cursor()
-    {
-        var v = ViewWindow.Full;
-        // on zoome trois fois autour de 0,3 : ce point doit rester à la même
-        // position relative dans la fenêtre à chaque étape
-        for (int i = 0; i < 3; i++)
-        {
-            double before = v.ToView(0.3);
-            v = v.ZoomAt(0.3, 2.0);
-            Assert.Equal(before, v.ToView(0.3), precision: 6);
-        }
-        Assert.Equal(0.125, v.Span, precision: 6);
-    }
-
-    [Fact]
-    public void View_Zoom_Near_An_Edge_Stays_Inside_The_File()
-    {
-        // ancre collée au début : la fenêtre ne doit pas partir en négatif
-        var v = ViewWindow.Full.ZoomAt(0.0, 8.0);
-        Assert.Equal(0.0, v.Start, precision: 9);
-        Assert.Equal(0.125, v.End, precision: 6);
-
-        // et symétriquement à la fin
-        var w = ViewWindow.Full.ZoomAt(1.0, 8.0);
-        Assert.Equal(1.0, w.End, precision: 9);
-        Assert.InRange(w.Start, 0, 1);
-    }
-
-    [Fact]
-    public void View_Never_Zooms_Past_The_Minimum_Span()
-    {
-        var v = ViewWindow.Full;
-        for (int i = 0; i < 60; i++) v = v.ZoomAt(0.5, 2.0);
-        Assert.True(v.Span >= ViewWindow.DefaultMinSpan);
-        Assert.InRange(v.Start, 0, 1);
-        Assert.InRange(v.End, 0, 1);
-    }
-
-    [Fact]
-    public void View_Zoom_Out_Returns_To_The_Whole_File()
-    {
-        var v = ViewWindow.Full.ZoomAt(0.42, 16.0);
-        for (int i = 0; i < 10; i++) v = v.ZoomAt(0.42, 0.5);
-        Assert.True(v.IsFull);
-        Assert.Equal(0.0, v.Start, precision: 9);
-        Assert.Equal(1.0, v.End, precision: 9);
-    }
-
-    [Fact]
-    public void View_Pan_Is_Clamped_To_The_File()
-    {
-        var v = new ViewWindow(0.4, 0.6);
-        Assert.Equal(0.0, v.PanBy(-10).Start, precision: 9);
-        Assert.Equal(0.2, v.PanBy(-10).Span, precision: 6);   // l'échelle est conservée
-        Assert.Equal(1.0, v.PanBy(10).End, precision: 9);
-        Assert.Equal(0.2, v.PanBy(10).Span, precision: 6);
-    }
-
-    [Fact]
-    public void View_Maps_Coordinates_Both_Ways()
-    {
-        var v = new ViewWindow(0.25, 0.75);
-        Assert.Equal(0.0, v.ToView(0.25), precision: 9);
-        Assert.Equal(1.0, v.ToView(0.75), precision: 9);
-        Assert.Equal(0.5, v.ToView(0.5), precision: 9);
-        // aller-retour
-        foreach (var f in new[] { 0.0, 0.3, 0.5, 0.9, 1.0 })
-            Assert.Equal(f, v.ToView(v.ToFile(f)), precision: 9);
-    }
-
-    [Fact]
-    public void View_Normalises_Inverted_Bounds()
-    {
-        var v = new ViewWindow(0.8, 0.2);
-        Assert.Equal(0.2, v.Start, precision: 9);
-        Assert.Equal(0.8, v.End, precision: 9);
-    }
+    // ---- Waveform / Spectrogram sur fenêtre zoomée (ViewWindow, partagé) ----
 
     [Fact]
     public void Waveform_Zoomed_Resolves_Detail_The_Full_View_Misses()
@@ -519,7 +349,7 @@ public class CoreTests
         Assert.True(PcmCodec.Read(buf, fmt) >= -1f);
     }
 
-    // ---- Destruction confinée à une bande ----
+    // ---- Destruction confinée à une bande (façade AudioDestruction, sur le moteur partagé) ----
 
     [Fact]
     public void Band_Confined_Destruction_Leaves_Untouched_Frequencies_Alone()
@@ -530,12 +360,9 @@ public class CoreTests
         var header = MediaProbe.Probe(buf.Original);
         var journal = new OperationJournal(buf);
 
-        var opts = new DestructionOptions
-        {
-            Seed = 3, Density = 1.0, BlockSize = 64, Operator = DestructionOperator.Xor, XorMask = 0x0F,
-            LowHz = 6000, HighHz = 15000,
-        };
-        journal.Apply(DestructionEngine.BuildBatch(buf, opts, header));
+        var opts = new DestructionOptions { Seed = 3, Density = 1.0, BlockSize = 64, Operator = DestructionOperator.Xor, XorMask = 0x0F };
+        var band = new BandSelection { LowHz = 6000, HighHz = 15000 };
+        journal.Apply(AudioDestruction.BuildBatch(buf, opts, band, header));
 
         var fmt = header.Wav!;
         var before = ReadMono(buf.Original, fmt);
@@ -560,13 +387,10 @@ public class CoreTests
         var buf = FileBuffer.FromBytes("t.wav", wav);
         var header = MediaProbe.Probe(buf.Original);
         var journal = new OperationJournal(buf);
-        var opts = new DestructionOptions
-        {
-            Seed = 11, Density = 0.8, BlockSize = 128, Operator = DestructionOperator.Zero,
-            LowHz = 2000, HighHz = 8000,
-        };
+        var opts = new DestructionOptions { Seed = 11, Density = 0.8, BlockSize = 128, Operator = DestructionOperator.Zero };
+        var band = new BandSelection { LowHz = 2000, HighHz = 8000 };
 
-        journal.Apply(DestructionEngine.BuildBatch(buf, opts, header));
+        journal.Apply(AudioDestruction.BuildBatch(buf, opts, band, header));
         Assert.NotEqual(buf.Original.ToArray(), buf.Current.ToArray());
 
         journal.Undo();
@@ -580,14 +404,11 @@ public class CoreTests
         var buf = FileBuffer.FromBytes("t.wav", wav);
         var header = MediaProbe.Probe(buf.Original);
         double nyquist = FrequencyScale.Nyquist(header.Wav!);
-        var opts = new DestructionOptions
-        {
-            Seed = 5, Density = 1.0, BlockSize = 32, Operator = DestructionOperator.Fixed, FixedValue = 0xAB,
-            LowHz = FrequencyScale.MinHz, HighHz = nyquist,
-        };
-        Assert.False(opts.RestrictsFrequency(nyquist));
+        var opts = new DestructionOptions { Seed = 5, Density = 1.0, BlockSize = 32, Operator = DestructionOperator.Fixed, FixedValue = 0xAB };
+        var band = new BandSelection { LowHz = FrequencyScale.MinHz, HighHz = nyquist };
+        Assert.False(band.RestrictsFrequency(nyquist));
 
-        var batch = DestructionEngine.BuildBatch(buf, opts, header);
+        var batch = AudioDestruction.BuildBatch(buf, opts, band, header);
         // sur toute la bande on reste en databending pur : les octets valent la valeur fixe
         Assert.All(batch.Edits, e => Assert.All(e.NewBytes, b => Assert.Equal(0xAB, b)));
     }
@@ -691,5 +512,55 @@ public class CoreTests
         Assert.Equal(3, wf.Buckets);
         Assert.True(wf.Max[1] > 0.9f);   // pic positif
         Assert.True(wf.Min[2] < -0.9f);  // pic négatif
+    }
+
+    // ---- Probe : parcours sur Riff.Walk (LIST traversé, troncature tolérée) ----
+
+    [Fact]
+    public void Probe_Finds_The_Format_Past_A_List_Info_Chunk()
+    {
+        // le cas fréquent des WAV exportés par un DAW : un "LIST INFO" entre
+        // "fmt " et "data" — l'ancien parseur "à plat" le sautait déjà en
+        // avançant sur toute sa taille ; celui-ci doit y arriver en descendant
+        // dedans avec Riff.Walk sans s'y tromper de "data".
+        var wav = BuildWavWithListInfo(new short[] { 100, -100, 32767, -32768 }, sampleRate: 22050);
+        var info = MediaProbe.Probe(wav);
+
+        Assert.NotNull(info.Wav);
+        Assert.Equal(22050, info.Wav!.SampleRate);
+        Assert.Equal(8, info.Wav.DataLength);
+    }
+
+    [Fact]
+    public void Probe_Loads_A_Wav_Truncated_At_The_Ram_Cap_Instead_Of_Rejecting_It()
+    {
+        // C'est exactement ce que produit FileBuffer quand il tronque au cap :
+        // le fichier s'arrête net, "data" continue d'annoncer sa taille
+        // complète. En mode strict, Riff.Walk lèverait et Probe rejetterait
+        // le fichier entier comme "non supporté" — la régression que la
+        // tolérance de Riff.Walk existe pour éviter.
+        var whole = BuildWav(Enumerable.Repeat((short)1000, 5000).ToArray(), sampleRate: 44100);
+        var truncated = whole.AsSpan(0, whole.Length - 3000).ToArray(); // coupé en plein milieu des échantillons
+
+        var info = MediaProbe.Probe(truncated);
+
+        Assert.NotNull(info.Wav);
+        Assert.Equal(44100, info.Wav!.SampleRate);
+        // borné à ce qui est réellement présent, pas à ce que "data" annonçait
+        Assert.Equal(truncated.Length - info.Wav.DataOffset, info.Wav.DataLength);
+    }
+
+    [Fact]
+    public void Probe_Rejects_A_File_Cut_Before_The_Format_Chunk()
+    {
+        // troncature trop sévère pour qu'il reste quoi que ce soit d'exploitable
+        // (coupé avant même la fin de "fmt ") : ni format ni données, "non
+        // supporté" reste la bonne réponse même en mode tolérant.
+        var whole = BuildWav(new short[] { 1, 2, 3, 4 });
+        var truncated = whole.AsSpan(0, 20).ToArray(); // en plein milieu de "fmt "
+
+        var info = MediaProbe.Probe(truncated);
+
+        Assert.Null(info.Wav);
     }
 }
