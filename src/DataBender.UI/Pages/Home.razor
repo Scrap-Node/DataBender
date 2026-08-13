@@ -210,16 +210,17 @@
                                 <span class="ctl-name">Bande visée</span>
                                 <span class="ctl-val">@FrequencyScale.Format(LowHz) – @FrequencyScale.Format(HighHz)</span>
                             </div>
-                            <div class="sld">
+                            @* Une seule piste, deux poignées. Les ratios sont pris sur BandLo/BandHi
+                               (triés) et non sur les champs bruts : les poignées peuvent se croiser
+                               sans que le remplissage s'inverse. *@
+                            <div class="sld2" style="--lo:@Ratio(BandLo, 0, FrequencyScale.SliderMax); --hi:@Ratio(BandHi, 0, FrequencyScale.SliderMax)">
                                 <span class="lim">20</span>
-                                <input type="range" min="0" max="1000" step="1" style="--pct:@Pct(_bandLow, 0, 1000)"
-                                       @bind="_bandLow" @bind:event="oninput" @bind:after="OnBandChanged" />
-                                <span class="lim">max</span>
-                            </div>
-                            <div class="sld">
-                                <span class="lim">20</span>
-                                <input type="range" min="0" max="1000" step="1" style="--pct:@Pct(_bandHigh, 0, 1000)"
-                                       @bind="_bandHigh" @bind:event="oninput" @bind:after="OnBandChanged" />
+                                <div class="sld2-track">
+                                    <input type="range" min="0" max="1000" step="1" aria-label="Bas de la bande visée"
+                                           @bind="_bandLow" @bind:event="oninput" @bind:after="OnBandChanged" />
+                                    <input type="range" min="0" max="1000" step="1" aria-label="Haut de la bande visée"
+                                           @bind="_bandHigh" @bind:event="oninput" @bind:after="OnBandChanged" />
+                                </div>
                                 <span class="lim">max</span>
                             </div>
                             <div class="note">
@@ -528,6 +529,19 @@
         if (max <= min) return "0%";
         double t = (value - (double)min) / (max - min);
         return (Math.Clamp(t, 0, 1) * 100).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "%";
+    }
+
+    /// <summary>
+    /// Même position, mais en ratio 0..1 — pour --lo/--hi du curseur double, dont
+    /// le remplissage se cale sur le CENTRE des poignées et doit donc entrer dans
+    /// un calc() avec une largeur (voir .sld2-track dans chrome.css). Un
+    /// pourcentage ne s'y multiplierait pas.
+    /// </summary>
+    private static string Ratio(int value, int min, int max)
+    {
+        if (max <= min) return "0";
+        double t = (value - (double)min) / (max - min);
+        return Math.Clamp(t, 0, 1).ToString("0.#####", System.Globalization.CultureInfo.InvariantCulture);
     }
 
     // ---------- chargement ----------
