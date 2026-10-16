@@ -33,3 +33,23 @@
     border-top: var(--scrap-border-w) dashed var(--scrap-accent);
     /* flou zéro, comme partout dans la charte : pas de drop-shadow ici */
 }
+
+/* --- zone temporelle --- */
+
+/* Les poignées couvrent toute la hauteur des voies, entêtes comprises : en
+   zone entière, la zone de préhension de la poignée de gauche (20 px)
+   recouvrait le tiers gauche des boutons ▶, et un clic y lançait un drag au
+   lieu de la lecture. L'entête passe au-dessus ; la poignée reste saisissable
+   sur toute la hauteur des écrans. */
+.lane-head {
+    position: relative;
+    z-index: 1;
+}
+
+/* Calée sur la padding-box des écrans (canvas et têtes de lecture y vivent),
+   pas sur leur bordure : sinon une poignée à la fraction f ne tombait pas
+   sur le même pixel que l'échantillon f. */
+.region {
+    left: var(--scrap-border-w);
+    right: var(--scrap-border-w);
+}

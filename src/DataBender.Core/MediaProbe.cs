@@ -8,7 +8,7 @@ public sealed record WavFormat(
     int SampleRate,
     int Channels,
     int BitsPerSample,
-    int AudioFormat,   // 1 = PCM entier, 3 = IEEE float
+    int AudioFormat,   // 1 = PCM entier, 3 = IEEE float (EXTENSIBLE ramené à son sous-format)
     int DataOffset,    // offset du 1er octet d'échantillon
     int DataLength);   // longueur annoncée du chunk data (bornée à ce qui est présent)
 
@@ -41,14 +41,44 @@ public sealed record WavHeader(string Format, int PayloadStart, int PayloadLengt
     }
 
     /// <summary>
-    /// Traduit ce plancher unique dans le vocabulaire du moteur partagé — le
-    /// pont entre "ce que sait le WAV" et "ce que le moteur agnostique protège".
-    /// Le WAV n'a qu'un seul en-tête à préserver, donc un plancher suffit ;
-    /// c'est l'AVI, avec ses payloads de frame entrelacés d'en-têtes de chunk,
-    /// qui a besoin du <see cref="DestructionMask.FromRegions"/> multi-régions.
+    /// Traduit la protection dans le vocabulaire du moteur partagé. Protégé =
+    /// seul le chunk "data" est destructible : ni l'en-tête, ni les chunks qui
+    /// le suivent (LIST INFO, id3 avec pochette, cue…), que l'ancien plancher
+    /// sans borne droite livrait à la destruction. Non protégé = tout le
+    /// buffer, ce que promet la case "Protéger le header" une fois décochée.
     /// </summary>
     public DestructionMask ToMask(bool protectHeader) =>
-        protectHeader ? DestructionMask.FromPayloadStart(PayloadStart) : DestructionMask.WholeBuffer;
+        protectHeader
+            ? DestructionMask.FromRegions([new ByteRange(PayloadStart, PayloadStart + PayloadLength)])
+            : DestructionMask.WholeBuffer;
+
+    /// <summary>
+    /// Zone de l'UI → zone du moteur. Poignées, waveform et diff sont en
+    /// fractions du SIGNAL (chunk "data") ; <c>DestructionOptions.RegionStart/End</c>
+    /// sont en fractions du FICHIER, que le moteur multiplie par sa longueur.
+    /// Sans conversion, tout ce qui n'est pas du signal (en-tête, id3 en queue)
+    /// décale la destruction par rapport aux poignées — jusqu'à la faire tomber
+    /// entièrement dans les métadonnées.
+    ///
+    /// Header non protégé : une poignée posée sur un bord du signal s'étend
+    /// jusqu'au bord du fichier, sinon décocher la case n'aurait plus d'effet.
+    /// </summary>
+    public (double Start, double End) ToFileRegion(double signalStart, double signalEnd, int bufferLength, bool protectHeader)
+    {
+        if (bufferLength <= 0) return (0, 0);
+        double lo = Math.Clamp(Math.Min(signalStart, signalEnd), 0, 1);
+        double hi = Math.Clamp(Math.Max(signalStart, signalEnd), 0, 1);
+        long from = PayloadStart + (long)(lo * PayloadLength);
+        long to = PayloadStart + (long)(hi * PayloadLength);
+        if (!protectHeader)
+        {
+            if (lo <= 0) from = 0;
+            if (hi >= 1) to = bufferLength;
+        }
+        // +0,5 : le moteur tronque fraction × longueur, on retombe ainsi pile
+        // sur l'octet voulu au lieu de celui d'avant
+        return (Math.Min(1, (from + 0.5) / bufferLength), Math.Min(1, (to + 0.5) / bufferLength));
+    }
 }
 
 /// <summary>Détection du format. WAV PCM uniquement — c'est le seul format supporté.</summary>
@@ -58,72 +88,85 @@ public static class MediaProbe
         => TryParseWav(data, out var info) ? info : WavHeader.Unsupported(data.Length);
 
     /// <summary>
-    /// Parcourt les chunks avec <see cref="Riff.Walk"/> (le même parseur que
-    /// l'AVI côté DataMosher) plutôt qu'une lecture "à plat" maison : gagne au
-    /// passage la traversée des LIST (fréquents dans les WAV exportés par les
-    /// DAW, ex. "LIST INFO"), et le rejet explicite d'une taille de chunk hors
-    /// de portée d'un offset 32 bits au lieu d'un `break` silencieux.
+    /// Parcours à plat des enfants directs de la racine, arrêté au premier
+    /// "data". Riff.Walk n'est plus utilisé ici : il lit TOUT le buffer avant
+    /// qu'on ait rien regardé (des octets quelconques après "data" — tag ID3v1
+    /// collé derrière la racine, chunk de queue mal formé — faisaient rejeter
+    /// le fichier entier) et il se fie à la taille de la racine RIFF, souvent
+    /// fausse (0, 0xFFFFFFFF d'un flux, trop courte : audio tronqué). Un WAV
+    /// n'a besoin d'aucune descente dans les LIST : ils sont sautés comme des
+    /// chunks opaques.
     ///
-    /// Mode tolérant à la troncature obligatoire : <see cref="FileBuffer"/>
-    /// coupe au cap RAM, donc tout WAV plus gros que le cap arrive avec un
-    /// chunk "data" qui annonce plus d'octets qu'il n'en reste. Sans la
-    /// tolérance, ce fichier — par ailleurs parfaitement exploitable jusqu'à
-    /// la coupure — serait rejeté comme "non supporté".
+    /// La taille de "data" est bornée à la fin du buffer : ça couvre à la fois
+    /// le fichier tronqué au cap RAM et les WAV de flux, dont "data" annonce
+    /// 0xFFFFFFFF faute de connaître sa taille à l'écriture.
     /// </summary>
     private static bool TryParseWav(ReadOnlySpan<byte> data, out WavHeader info)
     {
         info = WavHeader.Unsupported(data.Length);
+        if (data.Length < 12 || !data[..4].SequenceEqual("RIFF"u8) || !data.Slice(8, 4).SequenceEqual("WAVE"u8))
+            return false;
 
-        IReadOnlyList<RiffChunk> chunks;
-        try { chunks = Riff.Walk(data, 0, data.Length, tolerateTruncation: true); }
-        catch (RiffFormatException) { return false; }
-
-        if (chunks.Count == 0) return false;
-        var root = chunks[0];
-        if (root.Id != "RIFF" || root.ListType != "WAVE") return false;
-
-        int sampleRate = 0, channels = 0, bits = 0, audioFormat = 0;
+        int format = -1, sampleRate = 0, channels = 0, bits = 0;
         int dataOffset = -1, dataLength = 0;
 
-        // Chunks de premier niveau seulement : Riff.Walk descend dans les LIST
-        // (movi côté AVI, INFO côté WAV) et on ne veut pas y trouver un "data"
-        // ou un "fmt " qui appartiendrait à un LIST plutôt qu'au flux audio
-        // principal. "cursor" est la position attendue du prochain enfant
-        // DIRECT de la racine ; un chunk dont Start ne tombe pas dessus est un
-        // descendant d'un LIST déjà traversé — on l'ignore sans avancer le
-        // curseur, ce qui fait ressortir exactement les frères de "fmt "/"data".
-        int cursor = root.DataStart;
-        foreach (var chunk in chunks.Skip(1))
+        long pos = 12;
+        while (pos + 8 <= data.Length)
         {
-            if (chunk.Start != cursor) continue;
-            cursor = chunk.NextStart;
+            int at = (int)pos;
+            var id = data.Slice(at, 4);
+            uint size = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(at + 4, 4));
+            int body = at + 8;
 
-            if (chunk.Id == "fmt " && chunk.DataSize >= 16 && chunk.DataStart + 16 <= data.Length)
+            if (id.SequenceEqual("fmt "u8) && size >= 16 && body + 16 <= data.Length)
             {
-                var body = data.Slice(chunk.DataStart, 16);
-                audioFormat = BinaryPrimitives.ReadInt16LittleEndian(body[..2]);
-                channels = BinaryPrimitives.ReadInt16LittleEndian(body.Slice(2, 2));
-                sampleRate = BinaryPrimitives.ReadInt32LittleEndian(body.Slice(4, 4));
-                bits = BinaryPrimitives.ReadInt16LittleEndian(body.Slice(14, 2));
+                var fmt = data.Slice(body, (int)Math.Min(size, (uint)(data.Length - body)));
+                format = ResolveFormat(fmt);
+                channels = BinaryPrimitives.ReadInt16LittleEndian(fmt.Slice(2, 2));
+                sampleRate = BinaryPrimitives.ReadInt32LittleEndian(fmt.Slice(4, 4));
+                bits = BinaryPrimitives.ReadInt16LittleEndian(fmt.Slice(14, 2));
             }
-            else if (chunk.Id == "data")
+            else if (id.SequenceEqual("data"u8))
             {
-                dataOffset = chunk.DataStart;
-                // borne à ce qui est réellement présent — la tolérance de
-                // Walk le fait déjà pour le chunk lui-même, cette seconde
-                // borne protège en plus contre une racine RIFF elle-même
-                // tronquée avant ce chunk (DataSize peut alors dépasser
-                // data.Length même après le rabotage de Walk).
-                dataLength = Math.Min(chunk.DataSize, data.Length - chunk.DataStart);
+                dataOffset = body;
+                dataLength = (int)Math.Min(size, (long)(data.Length - body));
                 break;
             }
+
+            pos = body + (long)size + (size & 1); // chunks alignés sur 2 octets
         }
 
-        if (dataOffset < 0 || channels <= 0 || bits <= 0) return false;
-        if (bits != 8 && bits != 16 && bits != 24 && bits != 32) return false;
+        if (dataOffset < 0 || channels <= 0) return false;
+        // PCM entier 8/16/24/32 ou flottant 32 : le reste (µ-law, A-law,
+        // ADPCM…) serait lu comme du PCM et donnerait une forme d'onde fausse
+        bool pcm = format == FormatPcm && bits is 8 or 16 or 24 or 32;
+        bool ieee = format == FormatFloat && bits == 32;
+        if (!pcm && !ieee) return false;
 
-        var wav = new WavFormat(sampleRate, channels, bits, audioFormat, dataOffset, dataLength);
+        var wav = new WavFormat(sampleRate, channels, bits, format, dataOffset, dataLength);
         info = new WavHeader("WAV PCM", dataOffset, dataLength, wav);
         return true;
+    }
+
+    private const int FormatPcm = 1, FormatFloat = 3;
+    private const ushort FormatExtensible = 0xFFFE;
+
+    // Suffixe commun des GUID KSDATAFORMAT_SUBTYPE_PCM / _IEEE_FLOAT.
+    private static ReadOnlySpan<byte> SubFormatSuffix =>
+        [0x00, 0x00, 0x10, 0x00, 0x80, 0x00, 0x00, 0xAA, 0x00, 0x38, 0x9B, 0x71];
+
+    /// <summary>
+    /// Code de format effectif. WAVE_FORMAT_EXTENSIBLE (0xFFFE, lu en non
+    /// signé : en Int16 il valait -2) porte le vrai format dans les 4 premiers
+    /// octets de son GUID de sous-format — c'est ce qu'écrivent ffmpeg et les
+    /// DAW au-delà de 48 kHz ou de 2 canaux. Sans cette résolution, un WAV
+    /// flottant EXTENSIBLE était lu comme de l'entier 32 bits.
+    /// </summary>
+    private static int ResolveFormat(ReadOnlySpan<byte> fmt)
+    {
+        ushort tag = BinaryPrimitives.ReadUInt16LittleEndian(fmt);
+        if (tag != FormatExtensible) return tag;
+        if (fmt.Length < 40 || !fmt.Slice(28, 12).SequenceEqual(SubFormatSuffix)) return -1;
+        return (int)BinaryPrimitives.ReadUInt32LittleEndian(fmt.Slice(24, 4));
     }
 }

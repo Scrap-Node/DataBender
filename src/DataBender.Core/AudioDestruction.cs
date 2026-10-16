@@ -52,6 +52,14 @@ public static class AudioDestruction
         spanEnd = Math.Min(dataEnd, spanEnd);
         if (spanEnd <= spanStart) return edits;
 
+        // Le filtre n'est pas causal : la dégradation filtrée déborde du bloc
+        // détruit d'une fenêtre FFT de chaque côté. Sans cette marge, sa queue
+        // était coupée net aux bords de l'étendue — un clic large bande, plus
+        // d'un tiers de l'énergie hors de la bande visée sur un bloc isolé.
+        long reach = (long)BandFilter.FftSize * frameSize;
+        spanStart = (int)Math.Max(dataStart, spanStart - reach);
+        spanEnd = (int)Math.Min(dataEnd, spanEnd + reach);
+
         // aligner sur des frames complètes, sinon on décale les canaux
         spanStart = dataStart + (spanStart - dataStart) / frameSize * frameSize;
         spanEnd = dataStart + (spanEnd - dataStart + frameSize - 1) / frameSize * frameSize;
@@ -78,6 +86,7 @@ public static class AudioDestruction
         double lowHz = Math.Clamp(band.LowHz, 0, nyquist);
         double highHz = Math.Clamp(double.IsInfinity(band.HighHz) ? nyquist : band.HighHz, lowHz, nyquist);
         int margin = BandFilter.FftSize;
+        float halfStep = PcmCodec.HalfStep(wav);
 
         for (int ch = 0; ch < channels; ch++)
         {
@@ -101,9 +110,16 @@ public static class AudioDestruction
                 int writeEnd = Math.Min(frames, chunk + ChunkFrames);
                 for (int f = chunk; f < writeEnd; f++)
                 {
+                    // Sous le demi-pas, l'entier ne bougerait pas : on garde l'octet
+                    // d'origine. Loin des blocs détruits, le delta filtré vaut
+                    // exactement 0 — le réécrire quand même faisait passer chaque
+                    // échantillon par l'arrondi du float, et la diff s'allumait
+                    // sur toute l'étendue de la passe.
+                    float d = delta[f - lo];
+                    if (d == 0f || MathF.Abs(d) < halfStep) continue;
                     int off = f * frameSize + ch * bytesPerSample;
                     float b = PcmCodec.Read(baseBytes.AsSpan(off, bytesPerSample), wav);
-                    PcmCodec.Write(outBytes.AsSpan(off, bytesPerSample), wav, b + delta[f - lo]);
+                    PcmCodec.Write(outBytes.AsSpan(off, bytesPerSample), wav, b + d);
                 }
             }
         }

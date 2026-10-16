@@ -14,6 +14,10 @@ window.dataBender = {
     _zoomBusy: false,
     _zoomPending: 1,
     _zoomAnchor: 0,
+    _panBusy: false,
+    _panPending: 0,
+    _recentreBusy: false,
+    _recentrePending: null,
     _audio: {},           // { orig: {url, el}, dest: {url, el} }
     _rafId: null,
     _playPos: 0,          // tête de lecture partagée par les deux courbes, en fraction [0,1]
@@ -33,6 +37,11 @@ window.dataBender = {
             const h = e.target.closest('[data-handle]');
             if (!h) return;
             e.preventDefault();
+            // dmHandleStart est dessinée au min, dmHandleEnd au max : _region
+            // doit être dans cet ordre AVANT de dire laquelle on tient, sinon
+            // après un croisement la poignée saisie écrivait dans la borne
+            // opposée, qui sautait d'un coup sous le curseur.
+            this._sortRegion();
             this._dragging = h.dataset.handle;
             document.body.classList.add('dm-dragging');
         });
@@ -49,6 +58,8 @@ window.dataBender = {
         window.addEventListener('pointerup', () => {
             if (!this._dragging) return;
             this._dragging = null;
+            // et le serveur reçoit des bornes déjà triées
+            this._sortRegion();
             this._dragEndedAt = performance.now();
             document.body.classList.remove('dm-dragging');
             this._notifyRegion(false);
@@ -61,9 +72,9 @@ window.dataBender = {
             if (performance.now() - this._dragEndedAt < 250) return;
             const wrap = e.target.closest('.screen');
             if (!wrap) return;
-            const r = wrap.getBoundingClientRect();
-            if (r.width <= 0) return;
-            this.seekFraction(this._toFile((e.clientX - r.left) / r.width));
+            const v = this._fractionIn(e, wrap);
+            if (v === null) return;
+            this.seekFraction(this._toFile(v));
         });
 
         // molette sur un écran = zoom autour du curseur ; maj/horizontal = défilement
@@ -71,15 +82,15 @@ window.dataBender = {
             const screen = e.target.closest('.screen');
             if (!screen || !this._dotnet) return;
             e.preventDefault();
-            const r = screen.getBoundingClientRect();
-            if (r.width <= 0) return;
+            const v = this._fractionIn(e, screen);
+            if (v === null) return;
 
             if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
                 const amount = (e.shiftKey ? e.deltaY : e.deltaX) || e.deltaY;
-                this._dotnet.invokeMethodAsync('OnPan', (amount / r.width) * this._span());
+                this._queuePan((amount / screen.clientWidth) * this._span());
                 return;
             }
-            const anchor = this._toFile((e.clientX - r.left) / r.width);
+            const anchor = this._toFile(v);
             this._queueZoom(anchor, Math.pow(1.0016, -e.deltaY));
         }, { passive: false });
 
@@ -127,6 +138,26 @@ window.dataBender = {
         });
     },
 
+    // ---------- géométrie pointeur ----------
+
+    /// Position horizontale du pointeur, en fraction [0,1] de la zone DESSINÉE
+    /// d'un élément : sa padding-box, celle où s'inscrivent les canvas et les
+    /// repères en position:absolute — pas sa border-box (getBoundingClientRect),
+    /// qui compte en plus la bordure de --scrap-border-w. Même helper que
+    /// dataGlitch.js. null si l'élément n'a pas de largeur.
+    _fractionIn(e, el) {
+        const w = el.clientWidth;
+        if (w <= 0) return null;
+        const left = el.getBoundingClientRect().left + el.clientLeft;
+        return Math.min(1, Math.max(0, (e.clientX - left) / w));
+    },
+
+    _sortRegion() {
+        const lo = Math.min(this._region.start, this._region.end);
+        const hi = Math.max(this._region.start, this._region.end);
+        this._region = { start: lo, end: hi };
+    },
+
     // ---------- fenêtre visible ----------
 
     _span() { return Math.max(1e-9, this._view.end - this._view.start); },
@@ -159,23 +190,65 @@ window.dataBender = {
         this._zoomBusy = false;
     },
 
+    /// Même principe que _queueZoom pour le défilement et la mini-carte : un
+    /// seul appel en vol, les crans/positions arrivés entre-temps sont cumulés
+    /// (défilement) ou remplacés par le dernier (mini-carte). Sans ça, chaque
+    /// événement d'un geste de trackpad empilait un recalcul serveur.
+    _queuePan(delta) {
+        this._panPending += delta;
+        if (this._panBusy) return;
+        this._flushPan();
+    },
+
+    async _flushPan() {
+        this._panBusy = true;
+        while (this._panPending !== 0) {
+            const d = this._panPending;
+            this._panPending = 0;
+            try { await this._dotnet.invokeMethodAsync('OnPan', d); }
+            catch (_) { break; }
+        }
+        this._panPending = 0;
+        this._panBusy = false;
+    },
+
+    _queueRecentre(f) {
+        this._recentrePending = f;
+        if (this._recentreBusy) return;
+        this._flushRecentre();
+    },
+
+    async _flushRecentre() {
+        this._recentreBusy = true;
+        while (this._recentrePending !== null) {
+            const f = this._recentrePending;
+            this._recentrePending = null;
+            try { await this._dotnet.invokeMethodAsync('OnRecentre', f); }
+            catch (_) { break; }
+        }
+        this._recentrePending = null;
+        this._recentreBusy = false;
+    },
+
     _recentreFrom(e, ov) {
-        const r = ov.getBoundingClientRect();
-        if (r.width <= 0 || !this._dotnet) return;
-        const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
-        this._dotnet.invokeMethodAsync('OnRecentre', f);
+        if (!this._dotnet) return;
+        const f = this._fractionIn(e, ov);
+        if (f !== null) this._queueRecentre(f);
     },
 
     _pctFromEvent(e) {
         const overlay = document.getElementById('dmOverlay');
         if (!overlay) return null;
-        const r = overlay.getBoundingClientRect();
-        if (r.width <= 0) return null;
-        const v = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+        const v = this._fractionIn(e, overlay);
+        if (v === null) return null;
         return Math.min(1, Math.max(0, this._toFile(v)));
     },
 
     _notifyRegion(throttled) {
+        // _last est rejoué tel quel au changement de thème : sans cette mise à
+        // jour, il remettait les poignées là où le serveur les avait vues en
+        // dernier, alors que le serveur, lui, garde la zone glissée
+        if (this._last) this._last.region = { start: this._region.start, end: this._region.end };
         if (!this._dotnet) return;
         const send = () => this._dotnet.invokeMethodAsync('OnRegionChanged', this._region.start, this._region.end);
         if (!throttled) { send(); return; }
@@ -432,6 +505,17 @@ window.dataBender = {
         const url = URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
         const el = new Audio(url);
         el.addEventListener('ended', () => {
+            // Boucle qui va jusqu'au bout du fichier (le cas par défaut : zone =
+            // tout le fichier) : le navigateur se met en pause à la fin avant que
+            // rAF ou timeupdate n'aient vu la position franchir loop.end. On
+            // relance donc depuis le début de boucle au lieu de tout arrêter.
+            if (this._loop && this._audio[kind]?.el === el) {
+                this._playPos = this._loop.start;
+                this._applyPosToElements();
+                this._renderPlayheads();
+                el.play().then(() => this._startRaf(), () => this._report(kind, false, 'illisible'));
+                return;
+            }
             this._playPos = 0;
             this._applyPosToElements();
             this._renderPlayheads();
@@ -503,6 +587,9 @@ window.dataBender = {
 
     /// Définit (ou retire avec null) la boucle sur la zone détruite.
     setLoop(loop) {
+        // idem pour la boucle : un redimensionnement rejoue _last.loop, qui
+        // coupait (ou relançait) la boucle sans que la case ait bougé
+        if (this._last) this._last.loop = loop || null;
         this._applyLoopMarkers(loop);
         if (loop) this.seekFraction(loop.start);
     },

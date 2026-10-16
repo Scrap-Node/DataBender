@@ -552,8 +552,20 @@
         try
         {
             var file = e.File;
-            await using var stream = file.OpenReadStream(MaxBytes);
-            var buffer = await FileBuffer.LoadAsync(file.Name, stream, MaxBytes, expectedLength: file.Size);
+            // Plafond du flux = taille du fichier, pas le cap : OpenReadStream
+            // lève dès que Size dépasse ce plafond, si bien qu'un fichier plus
+            // gros que le cap était refusé au lieu d'être tronqué. Le cap est
+            // appliqué par LoadAsync, qui ne lit que ce qu'il garde.
+            //
+            // Flux fermé AVANT tout autre appel JS : tronqué, il reste des octets
+            // en route, et l'upload passe par la même connexion SignalR. Tant
+            // qu'il est ouvert, la réception des morceaux bloque cette connexion
+            // dès que son tampon est plein — nos appels JS ne reviennent plus, et
+            // au bout d'une minute Blazor tue le circuit ("Did not receive any
+            // data in the allotted time").
+            FileBuffer buffer;
+            await using (var stream = file.OpenReadStream(maxAllowedSize: file.Size))
+                buffer = await FileBuffer.LoadAsync(file.Name, stream, MaxBytes, expectedLength: file.Size);
             var header = MediaProbe.Probe(buffer.Original);
 
             if (header.Wav is null)
@@ -605,8 +617,8 @@
         if (_buffer is null || _journal is null) return;
 
         _opts.Density = _densityPct / 100.0;
-        _opts.RegionStart = RegionLo;
-        _opts.RegionEnd = RegionHi;
+        // poignées en fractions du signal, moteur en fractions du fichier
+        (_opts.RegionStart, _opts.RegionEnd) = _header!.ToFileRegion(RegionLo, RegionHi, _buffer.Length, _opts.ProtectHeader);
         _opts.Seed = _seedFixed ? _seedValue : null;
         _opts.XorMask = (byte)_xorMask;
         _opts.FixedValue = (byte)_fixedVal;
@@ -717,38 +729,38 @@
 
     /// <summary>Molette : zoome autour du point sous le curseur.</summary>
     [JSInvokable]
-    public void OnZoom(double anchor, double factor)
-    {
-        _view = _view.ZoomAt(anchor, factor, MinViewSpan());
-        Rescan();
-    }
+    public void OnZoom(double anchor, double factor) => SetView(_view.ZoomAt(anchor, factor, MinViewSpan()));
 
     [JSInvokable]
-    public void OnPan(double delta)
-    {
-        _view = _view.PanBy(delta);
-        Rescan();
-    }
+    public void OnPan(double delta) => SetView(_view.PanBy(delta));
 
     /// <summary>Mini-carte : recentre la fenêtre sans changer l'échelle.</summary>
     [JSInvokable]
-    public void OnRecentre(double fileFraction)
+    public void OnRecentre(double fileFraction) => SetView(_view.CenteredOn(fileFraction));
+
+    private void ZoomIn() => SetView(_view.ZoomAt(_view.Start + _view.Span / 2, 2.0, MinViewSpan()));
+    private void ZoomOut() => SetView(_view.ZoomAt(_view.Start + _view.Span / 2, 0.5, MinViewSpan()));
+    private void ZoomAll() => SetView(ViewWindow.Full);
+
+    /// <summary>
+    /// Ne recalcule que si la fenêtre a vraiment bougé. Défiler ou cliquer la
+    /// mini-carte en vue entière ne change rien, mais relançait quand même un
+    /// Rescan complet (1 à 2 s sur 100 Mo) par événement souris : le circuit
+    /// empilait des secondes de calcul pour rien.
+    /// </summary>
+    private void SetView(ViewWindow next)
     {
-        _view = _view.CenteredOn(fileFraction);
+        if (next == _view) return;
+        _view = next;
         Rescan();
     }
-
-    private void ZoomIn() { _view = _view.ZoomAt(_view.Start + _view.Span / 2, 2.0, MinViewSpan()); Rescan(); }
-    private void ZoomOut() { _view = _view.ZoomAt(_view.Start + _view.Span / 2, 0.5, MinViewSpan()); Rescan(); }
-    private void ZoomAll() { _view = ViewWindow.Full; Rescan(); }
 
     /// <summary>Cadre la vue sur la zone ciblée, avec une marge pour voir ses bords.</summary>
     private void ZoomRegion()
     {
         double lo = RegionLo, hi = RegionHi;
         double margin = Math.Max((hi - lo) * 0.08, MinViewSpan());
-        _view = new ViewWindow(lo - margin, hi + margin);
-        Rescan();
+        SetView(new ViewWindow(lo - margin, hi + margin));
     }
 
     /// <summary>Recalcule ce qui dépend de la fenêtre visible. Les octets ne bougent pas.</summary>

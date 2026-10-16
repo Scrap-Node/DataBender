@@ -27,8 +27,7 @@ public class CoreTests
     }
 
     /// <summary>Même WAV, mais avec un chunk "LIST INFO" (un "INAM" dedans) inséré
-    /// entre "fmt " et "data" — le cas fréquent des WAV exportés par les DAW,
-    /// que l'ancien parseur "à plat" n'aurait pas su franchir sans s'y perdre.</summary>
+    /// entre "fmt " et "data" — le cas fréquent des WAV exportés par les DAW.</summary>
     private static byte[] BuildWavWithListInfo(short[] samples, int sampleRate = 8000)
     {
         int dataLen = samples.Length * 2;
@@ -514,15 +513,14 @@ public class CoreTests
         Assert.True(wf.Min[2] < -0.9f);  // pic négatif
     }
 
-    // ---- Probe : parcours sur Riff.Walk (LIST traversé, troncature tolérée) ----
+    // ---- Probe : parcours à plat (LIST sauté, troncature tolérée) ----
 
     [Fact]
     public void Probe_Finds_The_Format_Past_A_List_Info_Chunk()
     {
         // le cas fréquent des WAV exportés par un DAW : un "LIST INFO" entre
-        // "fmt " et "data" — l'ancien parseur "à plat" le sautait déjà en
-        // avançant sur toute sa taille ; celui-ci doit y arriver en descendant
-        // dedans avec Riff.Walk sans s'y tromper de "data".
+        // "fmt " et "data", sauté comme un chunk opaque sur toute sa taille
+        // (padding compris) sans s'y tromper de "data".
         var wav = BuildWavWithListInfo(new short[] { 100, -100, 32767, -32768 }, sampleRate: 22050);
         var info = MediaProbe.Probe(wav);
 
@@ -536,9 +534,8 @@ public class CoreTests
     {
         // C'est exactement ce que produit FileBuffer quand il tronque au cap :
         // le fichier s'arrête net, "data" continue d'annoncer sa taille
-        // complète. En mode strict, Riff.Walk lèverait et Probe rejetterait
-        // le fichier entier comme "non supporté" — la régression que la
-        // tolérance de Riff.Walk existe pour éviter.
+        // complète. Probe doit borner "data" à ce qui reste au lieu de
+        // rejeter le fichier entier comme "non supporté".
         var whole = BuildWav(Enumerable.Repeat((short)1000, 5000).ToArray(), sampleRate: 44100);
         var truncated = whole.AsSpan(0, whole.Length - 3000).ToArray(); // coupé en plein milieu des échantillons
 
