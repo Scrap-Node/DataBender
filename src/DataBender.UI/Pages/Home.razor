@@ -1,311 +1,54 @@
 @page "/"
 @rendermode InteractiveServer
 @using DataBender.Core
+@using DataGlitchCore.Ui
 @implements IDisposable
 @inject IJSRuntime JS
 
 <PageTitle>DataBender</PageTitle>
 
-<div class="studio">
-    <aside class="rig">
-        <header class="brand">
-            <h1>Data<em>Bender</em></h1>
-            <div class="sub">Databending orienté · WAV</div>
-            <button type="button" class="theme-toggle" onclick="scrapTheme.toggle()"
-                    aria-label="Basculer clair / sombre" title="Basculer clair / sombre">
-                <svg viewBox="0 0 24 24" aria-hidden="true" width="18" height="18">
-                    <circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2" />
-                    <path d="M12 3a9 9 0 0 0 0 18Z" fill="currentColor" />
-                </svg>
-            </button>
-        </header>
-
-        <div class="modules">
-
-            <section class="mod @Open(Sec.Source)">
-                <button type="button" class="mod-head" aria-expanded="@IsOpen(Sec.Source)" @onclick="() => Toggle(Sec.Source)">
-                    <span class="mod-title">Source</span>
-                    <svg class="chev" viewBox="0 0 16 16"><path d="M3 10.5 8 5.5l5 5" /></svg>
-                </button>
-                <div class="mod-body" hidden="@(!IsOpen(Sec.Source))">
-                    <div class="drop">
-                        <InputFile id="wavPicker" OnChange="OnFileSelected" accept=".wav,audio/wav,audio/x-wav" />
-                        <label for="wavPicker">Charger un .wav</label>
-                    </div>
-
-                    @if (_error is not null)
-                    {
-                        <div class="alert">@_error</div>
-                    }
-
-                    @if (_buffer is not null)
-                    {
-                        <div class="meta">
-                            <span class="name">@_buffer.FileName</span>
-                            <span class="spec">@Fmt(_buffer.Length) · @_header!.Wav!.SampleRate Hz · @_header.Wav.Channels ch · @_header.Wav.BitsPerSample bits</span>
-                            @if (_header.Duration is TimeSpan d)
-                            {
-                                <span class="spec"> · @d.TotalSeconds.ToString("0.0") s</span>
-                            }
-                            @if (_buffer.Truncated)
-                            {
-                                <span class="warn">Tronqué au cap RAM (@_maxBytesMb Mo)</span>
-                            }
-                        </div>
-                    }
-
-                    <div class="ctl">
-                        <div class="ctl-top">
-                            <span class="ctl-name">Cap RAM</span>
-                            <span class="ctl-val">@_maxBytesMb Mo</span>
-                        </div>
-                        <div class="sld">
-                            <span class="lim">50</span>
-                            <input type="range" min="50" max="@MaxBytesMbCeiling" step="50" style="--pct:@Pct(_maxBytesMb, 50, MaxBytesMbCeiling)"
-                                   @bind="_maxBytesMb" @bind:event="oninput" />
-                            <span class="lim">@MaxBytesMbCeiling</span>
-                        </div>
-                        <div class="note">S'applique au prochain chargement. Coût mémoire réel : le double du cap (original + version détruite).</div>
-                    </div>
-                </div>
-            </section>
-
-            @if (_buffer is not null)
-            {
-                <section class="mod @Open(Sec.Destruction)">
-                    <button type="button" class="mod-head" aria-expanded="@IsOpen(Sec.Destruction)" @onclick="() => Toggle(Sec.Destruction)">
-                        <span class="mod-title">Destruction</span>
-                        <svg class="chev" viewBox="0 0 16 16"><path d="M3 10.5 8 5.5l5 5" /></svg>
-                    </button>
-                    <div class="mod-body" hidden="@(!IsOpen(Sec.Destruction))">
-                        <div class="ctl">
-                            <div class="ctl-top"><span class="ctl-name">Opérateur</span></div>
-                            <div class="pick">
-                                <select @bind="_opts.Operator">
-                                    @foreach (var op in Enum.GetValues<DestructionOperator>())
-                                    {
-                                        <option value="@op">@OperatorLabel(op)</option>
-                                    }
-                                </select>
-                            </div>
-                        </div>
-
-                        <div class="ctl">
-                            <div class="ctl-top">
-                                <span class="ctl-name">Densité</span>
-                                <span class="ctl-val">@_densityPct %</span>
-                            </div>
-                            <div class="sld">
-                                <span class="lim">0</span>
-                                <input type="range" min="0" max="100" step="1" style="--pct:@Pct(_densityPct, 0, 100)"
-                                       @bind="_densityPct" @bind:event="oninput" />
-                                <span class="lim">100</span>
-                            </div>
-                        </div>
-
-                        <div class="ctl">
-                            <div class="ctl-top">
-                                <span class="ctl-name">Taille de bloc</span>
-                                <span class="ctl-val">@_opts.BlockSize o</span>
-                            </div>
-                            <div class="sld">
-                                <span class="lim">1</span>
-                                <input type="range" min="1" max="4096" step="1" style="--pct:@Pct(_opts.BlockSize, 1, 4096)"
-                                       @bind="_opts.BlockSize" @bind:event="oninput" />
-                                <span class="lim">4k</span>
-                            </div>
-                        </div>
-
-                        @if (_opts.Operator == DestructionOperator.Xor)
-                        {
-                            <div class="ctl">
-                                <div class="ctl-top">
-                                    <span class="ctl-name">Masque XOR</span>
-                                    <span class="ctl-val">0x@_xorMask.ToString("X2")</span>
-                                </div>
-                                <div class="sld">
-                                    <span class="lim">01</span>
-                                    <input type="range" min="1" max="255" step="1" style="--pct:@Pct(_xorMask, 1, 255)"
-                                           @bind="_xorMask" @bind:event="oninput" />
-                                    <span class="lim">FF</span>
-                                </div>
-                            </div>
-                        }
-                        else if (_opts.Operator == DestructionOperator.Fixed)
-                        {
-                            <div class="ctl">
-                                <div class="ctl-top">
-                                    <span class="ctl-name">Valeur fixe</span>
-                                    <span class="ctl-val">0x@_fixedVal.ToString("X2")</span>
-                                </div>
-                                <div class="sld">
-                                    <span class="lim">00</span>
-                                    <input type="range" min="0" max="255" step="1" style="--pct:@Pct(_fixedVal, 0, 255)"
-                                           @bind="_fixedVal" @bind:event="oninput" />
-                                    <span class="lim">FF</span>
-                                </div>
-                            </div>
-                        }
-                        else if (_opts.Operator == DestructionOperator.BitShift)
-                        {
-                            <div class="ctl">
-                                <div class="ctl-top">
-                                    <span class="ctl-name">Rotation de bits</span>
-                                    <span class="ctl-val">@_opts.BitRotate</span>
-                                </div>
-                                <div class="sld">
-                                    <span class="lim">1</span>
-                                    <input type="range" min="1" max="7" step="1" style="--pct:@Pct(_opts.BitRotate, 1, 7)"
-                                           @bind="_opts.BitRotate" @bind:event="oninput" />
-                                    <span class="lim">7</span>
-                                </div>
-                            </div>
-                        }
-                        else if (_opts.Operator == DestructionOperator.ShiftBlock)
-                        {
-                            <div class="ctl">
-                                <div class="ctl-top">
-                                    <span class="ctl-name">Décalage max</span>
-                                    <span class="ctl-val">@_opts.MaxShiftBlocks blocs</span>
-                                </div>
-                                <div class="sld">
-                                    <span class="lim">1</span>
-                                    <input type="range" min="1" max="64" step="1" style="--pct:@Pct(_opts.MaxShiftBlocks, 1, 64)"
-                                           @bind="_opts.MaxShiftBlocks" @bind:event="oninput" />
-                                    <span class="lim">64</span>
-                                </div>
-                            </div>
-                        }
-
-                        <label class="tick">
-                            <input type="checkbox" @bind="_seedFixed" />
-                            <span>Seed fixe (reproductible)</span>
-                        </label>
-                        @if (_seedFixed)
-                        {
-                            <input class="num" type="number" @bind="_seedValue" />
-                        }
-                    </div>
-                </section>
-
-                <section class="mod @Open(Sec.Ciblage)">
-                    <button type="button" class="mod-head" aria-expanded="@IsOpen(Sec.Ciblage)" @onclick="() => Toggle(Sec.Ciblage)">
-                        <span class="mod-title">Ciblage</span>
-                        <svg class="chev" viewBox="0 0 16 16"><path d="M3 10.5 8 5.5l5 5" /></svg>
-                    </button>
-                    <div class="mod-body" hidden="@(!IsOpen(Sec.Ciblage))">
-                        <div class="ctl">
-                            <div class="ctl-top">
-                                <span class="ctl-name">Zone temporelle</span>
-                                <span class="ctl-val">@Stamp(RegionLo) → @Stamp(RegionHi)</span>
-                            </div>
-                            <div class="note">
-                                Glisse les deux poignées ambre sur les écrans. Un clic ailleurs pose la tête de
-                                lecture. Molette pour zoomer, <kbd>maj</kbd>+molette pour défiler.
-                            </div>
-                        </div>
-
-                        <div class="ctl">
-                            <div class="ctl-top">
-                                <span class="ctl-name">Bande visée</span>
-                                <span class="ctl-val">@FrequencyScale.Format(LowHz) – @FrequencyScale.Format(HighHz)</span>
-                            </div>
-                            @* Une seule piste, deux poignées. Les ratios sont pris sur BandLo/BandHi
-                               (triés) et non sur les champs bruts : les poignées peuvent se croiser
-                               sans que le remplissage s'inverse. *@
-                            <div class="sld2" style="--lo:@Ratio(BandLo, 0, FrequencyScale.SliderMax); --hi:@Ratio(BandHi, 0, FrequencyScale.SliderMax)">
-                                <span class="lim">20</span>
-                                <div class="sld2-track">
-                                    <input type="range" min="0" max="1000" step="1" aria-label="Bas de la bande visée"
-                                           @bind="_bandLow" @bind:event="oninput" @bind:after="OnBandChanged" />
-                                    <input type="range" min="0" max="1000" step="1" aria-label="Haut de la bande visée"
-                                           @bind="_bandHigh" @bind:event="oninput" @bind:after="OnBandChanged" />
-                                </div>
-                                <span class="lim">max</span>
-                            </div>
-                            <div class="note">
-                                @if (BandIsFull)
-                                {
-                                    <text>Spectre entier : destruction d'octets brute.</text>
-                                }
-                                else
-                                {
-                                    <text>La dégradation est filtrée pour ne s'entendre que dans cette bande.</text>
-                                }
-                            </div>
-                        </div>
-
-                        <label class="tick">
-                            <input type="checkbox" @bind="_showBandBars" />
-                            <span>Afficher les limites de bande</span>
-                        </label>
-                        <label class="tick">
-                            <input type="checkbox" @bind="_opts.ProtectHeader" />
-                            <span>Protéger le header (@_header!.PayloadStart o)</span>
-                        </label>
-                    </div>
-                </section>
-
-                <section class="mod @Open(Sec.Ecoute)">
-                    <button type="button" class="mod-head" aria-expanded="@IsOpen(Sec.Ecoute)" @onclick="() => Toggle(Sec.Ecoute)">
-                        <span class="mod-title">Écoute</span>
-                        <svg class="chev" viewBox="0 0 16 16"><path d="M3 10.5 8 5.5l5 5" /></svg>
-                    </button>
-                    <div class="mod-body" hidden="@(!IsOpen(Sec.Ecoute))">
-                        <div class="ctl">
-                            <div class="ctl-top">
-                                <span class="ctl-name">Pré-roll</span>
-                                <span class="ctl-val">@PreRollSeconds.ToString("0.0") s</span>
-                            </div>
-                            <div class="sld">
-                                <span class="lim">0</span>
-                                <input type="range" min="0" max="100" step="1" style="--pct:@Pct(_preRollTenths, 0, 100)"
-                                       @bind="_preRollTenths" @bind:event="oninput" />
-                                <span class="lim">10</span>
-                            </div>
-                            <div class="note">La lecture se replace ce temps avant le premier octet détruit.</div>
-                        </div>
-
-                        <label class="tick">
-                            <input type="checkbox" checked="@_loopEnabled" @onchange="OnLoopToggled" />
-                            <span>Boucler sur la zone détruite</span>
-                        </label>
-                    </div>
-                </section>
-            }
+<div class="dg-app">
+    <header class="dg-head">
+        <div class="dg-brand">
+            <span class="dg-mark" aria-hidden="true"><ScrapIcon Name="waveform" Size="16" /></span>
+            DataBender
         </div>
-
         @if (_buffer is not null)
         {
-            <div class="deck">
-                <button class="strike" @onclick="ApplyPass">Détruire</button>
-                <div class="row">
-                    <button @onclick="Undo" disabled="@(!(_journal?.CanUndo ?? false))">Undo</button>
-                    <button @onclick="Redo" disabled="@(!(_journal?.CanRedo ?? false))">Redo</button>
-                    <button @onclick="ResetAll">Reset</button>
-                    <button @onclick="Export">Export</button>
-                </div>
-                <div class="readout">
-                    <div>@_status</div>
-                    <div class="tally">@(_journal?.History.Count ?? 0) passe(s) · @Fmt(_totalChanged) modifiés</div>
-                </div>
+            <div class="dg-file">
+                <span>@_buffer.FileName</span>
+                <small>@FormatLabel</small>
             </div>
         }
-    </aside>
+        <span class="dg-spacer"></span>
+        <button type="button" class="scrap-icon-btn dg-theme" onclick="scrapTheme.toggle()"
+                aria-label="Basculer le thème clair ou sombre" title="Basculer le thème clair ou sombre">
+            <ScrapIcon Name="moon" Class="dg-moon" />
+            <ScrapIcon Name="sun" Class="dg-sun" />
+        </button>
+        <button type="button" class="scrap-btn scrap-btn--secondary scrap-btn--s" @onclick="Export" disabled="@(_buffer is null)">
+            <ScrapIcon Name="download" Size="16" /> Exporter
+        </button>
+    </header>
 
-    <main class="stage">
+    <main class="dg-stage">
         @if (_buffer is null)
         {
-            <div class="blank">
-                <div>
-                    <h2>Aucune source</h2>
-                    <p>Charge un WAV pour commencer. Choisis un opérateur et une densité, délimite la zone et la bande de fréquences, puis frappe. Les deux écrans du haut comparent l'original et le résultat ; celui du bas montre où le spectre a morflé.</p>
+            <div class="dg-blank">
+                <div class="scrap-empty">
+                    <ScrapIcon Name="waveform" Size="40" />
+                    <p class="scrap-empty__title">Aucun fichier</p>
+                    <p class="scrap-empty__text">
+                        Charge un WAV dans Source. Choisis un opérateur et une densité, délimite la zone et la bande
+                        de fréquences, puis détruis : les deux voies du haut comparent l'original et le résultat,
+                        celle du bas montre où le spectre a changé.
+                    </p>
                 </div>
             </div>
         }
         else
         {
-            <section class="viz">
+            <section class="viz" aria-label="Voies de lecture">
                 <div class="viewbar">
                     <div class="overview" id="dmOverview" title="Cliquer ou glisser pour déplacer la vue">
                         <canvas id="overviewCanvas"></canvas>
@@ -314,26 +57,28 @@
                         <div class="ov-head" id="dmOvHead"></div>
                     </div>
                     <div class="zoomctl">
-                        <span class="axis">@SpanLabel visibles · ×@_view.Magnification.ToString("0.#")</span>
-                        <button @onclick="ZoomOut" disabled="@_view.IsFull" title="Dézoomer">–</button>
-                        <button @onclick="ZoomIn" title="Zoomer">+</button>
-                        <button @onclick="ZoomRegion" title="Cadrer sur la zone ciblée">Zone</button>
-                        <button @onclick="ZoomAll" disabled="@_view.IsFull" title="Voir tout le fichier">Tout</button>
+                        <span class="axis">@SpanLabel visibles, ×@_view.Magnification.ToString("0.#")</span>
+                        <button type="button" class="scrap-icon-btn scrap-icon-btn--s" @onclick="ZoomOut" disabled="@_view.IsFull"
+                                aria-label="Dézoomer" title="Dézoomer">
+                            <ScrapIcon Name="minus" Size="16" />
+                        </button>
+                        <button type="button" class="scrap-icon-btn scrap-icon-btn--s" @onclick="ZoomIn"
+                                aria-label="Zoomer" title="Zoomer">
+                            <ScrapIcon Name="plus" Size="16" />
+                        </button>
+                        <button type="button" class="scrap-btn scrap-btn--ghost scrap-btn--s" @onclick="ZoomRegion"
+                                title="Cadrer sur la zone ciblée">Zone</button>
+                        <button type="button" class="scrap-btn scrap-btn--ghost scrap-btn--s" @onclick="ZoomAll" disabled="@_view.IsFull"
+                                title="Voir tout le fichier">Tout</button>
                     </div>
                 </div>
 
                 <div class="lanes" id="dmLanes">
                     <div class="lane @(_activeTrack == "orig" ? "active" : "")">
                         <div class="lane-head">
-                            <button class="cue @(_origPlaying ? "on" : "")" @onclick="PlayOriginal" title="Jouer l'original">
-                                @if (_origPlaying)
-                                {
-                                    <svg viewBox="0 0 10 10"><rect x="1" y="1" width="3" height="8" /><rect x="6" y="1" width="3" height="8" /></svg>
-                                }
-                                else
-                                {
-                                    <svg viewBox="0 0 10 10"><path d="M2 1l7 4-7 4z" /></svg>
-                                }
+                            <button type="button" class="scrap-icon-btn scrap-icon-btn--s cue" @onclick="PlayOriginal"
+                                    aria-pressed="@(_origPlaying ? "true" : "false")" aria-label="Écouter l'original" title="Écouter l'original">
+                                <ScrapIcon Name="@(_origPlaying ? "pause" : "play")" Size="16" />
                             </button>
                             <span class="tag">Original</span>
                             @if (_activeTrack == "orig")
@@ -349,15 +94,9 @@
 
                     <div class="lane @(_activeTrack == "dest" ? "active" : "")">
                         <div class="lane-head">
-                            <button class="cue @(_destPlaying ? "on" : "")" @onclick="PlayDestroyed" title="Jouer la version détruite">
-                                @if (_destPlaying)
-                                {
-                                    <svg viewBox="0 0 10 10"><rect x="1" y="1" width="3" height="8" /><rect x="6" y="1" width="3" height="8" /></svg>
-                                }
-                                else
-                                {
-                                    <svg viewBox="0 0 10 10"><path d="M2 1l7 4-7 4z" /></svg>
-                                }
+                            <button type="button" class="scrap-icon-btn scrap-icon-btn--s cue" @onclick="PlayDestroyed"
+                                    aria-pressed="@(_destPlaying ? "true" : "false")" aria-label="Écouter la version détruite" title="Écouter la version détruite">
+                                <ScrapIcon Name="@(_destPlaying ? "pause" : "play")" Size="16" />
                             </button>
                             <span class="tag">Détruit</span>
                             @if (_activeTrack == "dest")
@@ -374,7 +113,7 @@
                     <div class="lane spectro-lane">
                         <div class="lane-head">
                             <span class="tag">Spectre du détruit</span>
-                            <span class="axis">@FrequencyScale.Format(FrequencyScale.MinHz) → @FrequencyScale.Format(Nyquist) · log</span>
+                            <span class="axis">@FrequencyScale.Format(FrequencyScale.MinHz) à @FrequencyScale.Format(Nyquist), échelle log</span>
                         </div>
                         <div class="screen">
                             <canvas id="spectroCanvas"></canvas>
@@ -397,8 +136,11 @@
                 </div>
 
                 <div class="foot">
-                    <span class="tag">Diff octet — @_changedPct.ToString("0.00") % du fichier</span>
-                    <span class="keys"><kbd>espace</kbd> play/pause <kbd>clic droit</kbd> A/B</span>
+                    <span class="tag">Diff d'octets&nbsp;: @_changedPct.ToString("0.00")&nbsp;% du fichier</span>
+                    <span class="keys">
+                        <kbd class="scrap-kbd">Espace</kbd> lecture
+                        <kbd class="scrap-kbd">Clic droit</kbd> original ou détruit
+                    </span>
                 </div>
                 <div class="diff-screen">
                     <canvas id="diffCanvas"></canvas>
@@ -406,6 +148,204 @@
             </section>
         }
     </main>
+
+    <aside class="dg-inspector" aria-label="Réglages">
+        <div class="dg-inspector__scroll">
+            <details class="scrap-disclosure" open>
+                <summary><ScrapIcon Name="chevron-right" Size="16" />Source</summary>
+                <div class="scrap-disclosure__body">
+                    <div class="scrap-dropzone">
+                        <ScrapIcon Name="upload" Size="28" />
+                        <strong>@(_buffer is null ? "Dépose un WAV, ou clique pour le choisir" : "Remplacer le fichier")</strong>
+                        <small>WAV en PCM, de 8 à 32 bits.</small>
+                        <InputFile id="wavPicker" OnChange="OnFileSelected" accept=".wav,audio/wav,audio/x-wav"
+                                   aria-label="Choisir un fichier WAV" />
+                    </div>
+
+                    @if (_error is not null)
+                    {
+                        <div class="scrap-callout scrap-callout--danger" role="alert">
+                            <ScrapIcon Name="x-circle" />
+                            <p class="scrap-callout__text">@_error</p>
+                        </div>
+                    }
+
+                    @if (_buffer is not null)
+                    {
+                        <dl class="scrap-props">
+                            <div><dt>Taille</dt><dd>@Fmt(_buffer.Length)</dd></div>
+                            <div><dt>Format</dt><dd>@FormatLabel</dd></div>
+                            @if (_header!.Duration is TimeSpan d)
+                            {
+                                <div><dt>Durée</dt><dd>@d.TotalSeconds.ToString("0.0")&nbsp;s</dd></div>
+                            }
+                        </dl>
+                        @if (_buffer.Truncated)
+                        {
+                            <div class="scrap-callout scrap-callout--warning">
+                                <ScrapIcon Name="warning" />
+                                <p class="scrap-callout__text">Tronqué au cap RAM (@_maxBytesMb Mo).</p>
+                            </div>
+                        }
+                    }
+
+                    <ScrapSlider Id="capRam" Label="Cap RAM" ValueText="@($"{_maxBytesMb} Mo")"
+                                 Min="50" Max="@MaxBytesMbCeiling" Step="50" MinLabel="50" MaxLabel="@MaxBytesMbCeiling.ToString()"
+                                 @bind-Value="_maxBytesMb" />
+                    <p class="dg-note">S'applique au prochain chargement. Coût mémoire réel&nbsp;: le double du cap (original et version détruite).</p>
+                </div>
+            </details>
+
+            @if (_buffer is not null)
+            {
+                <details class="scrap-disclosure" open>
+                    <summary><ScrapIcon Name="chevron-right" Size="16" />Destruction</summary>
+                    <div class="scrap-disclosure__body">
+                        <div class="scrap-field">
+                            <label class="scrap-field__label" for="operator">Opérateur</label>
+                            <select id="operator" class="scrap-select" @bind="_opts.Operator">
+                                @foreach (var op in Enum.GetValues<DestructionOperator>())
+                                {
+                                    <option value="@op">@OperatorLabel(op)</option>
+                                }
+                            </select>
+                        </div>
+
+                        <ScrapSlider Id="density" Label="Densité" ValueText="@($"{_densityPct} %")"
+                                     MinLabel="0" MaxLabel="100" @bind-Value="_densityPct" />
+
+                        <ScrapSlider Id="blockSize" Label="Taille de bloc" ValueText="@($"{_opts.BlockSize} o")"
+                                     Min="1" Max="4096" MinLabel="1" MaxLabel="4k" @bind-Value="_opts.BlockSize" />
+
+                        @if (_opts.Operator == DestructionOperator.Xor)
+                        {
+                            <ScrapSlider Id="xorMask" Label="Masque XOR" ValueText="@($"0x{_xorMask:X2}")"
+                                         Min="1" Max="255" MinLabel="01" MaxLabel="FF" @bind-Value="_xorMask" />
+                        }
+                        else if (_opts.Operator == DestructionOperator.Fixed)
+                        {
+                            <ScrapSlider Id="fixedValue" Label="Valeur fixe" ValueText="@($"0x{_fixedVal:X2}")"
+                                         Min="0" Max="255" MinLabel="00" MaxLabel="FF" @bind-Value="_fixedVal" />
+                        }
+                        else if (_opts.Operator == DestructionOperator.BitShift)
+                        {
+                            <ScrapSlider Id="bitRotate" Label="Rotation de bits" Min="1" Max="7" MinLabel="1" MaxLabel="7"
+                                         @bind-Value="_opts.BitRotate" />
+                        }
+                        else if (_opts.Operator == DestructionOperator.ShiftBlock)
+                        {
+                            <ScrapSlider Id="maxShift" Label="Décalage max" ValueText="@($"{_opts.MaxShiftBlocks} blocs")"
+                                         Min="1" Max="64" MinLabel="1" MaxLabel="64" @bind-Value="_opts.MaxShiftBlocks" />
+                        }
+
+                        <label class="scrap-choice">
+                            <input type="checkbox" class="scrap-switch" role="switch" @bind="_seedFixed" />
+                            Seed fixe (reproductible)
+                        </label>
+                        @if (_seedFixed)
+                        {
+                            <input class="scrap-input dg-seed" type="number" aria-label="Valeur du seed" @bind="_seedValue" />
+                        }
+                    </div>
+                </details>
+
+                <details class="scrap-disclosure" open>
+                    <summary><ScrapIcon Name="chevron-right" Size="16" />Ciblage</summary>
+                    <div class="scrap-disclosure__body">
+                        <div class="scrap-field">
+                            <span class="scrap-field__label">Zone temporelle <small>@Stamp(RegionLo) à @Stamp(RegionHi)</small></span>
+                            <p class="dg-note">
+                                Glisse les deux poignées cuivre sur les voies. Un clic ailleurs pose la tête de lecture.
+                                Molette pour zoomer, <kbd class="scrap-kbd">Maj</kbd> et molette pour défiler.
+                            </p>
+                        </div>
+
+                        <div class="scrap-field">
+                            <span class="scrap-field__label" id="bandLabel">Bande visée <small>@FrequencyScale.Format(LowHz) à @FrequencyScale.Format(HighHz)</small></span>
+                            @* Une seule piste, deux poignées. Les ratios sont pris sur BandLo/BandHi
+                               (triés) et non sur les champs bruts : les poignées peuvent se croiser
+                               sans que le remplissage s'inverse. *@
+                            <div class="dg-range2">
+                                <span class="scrap-slider__bound" aria-hidden="true">20</span>
+                                <div class="dg-range2__track" style="--lo:@Ratio(BandLo, 0, FrequencyScale.SliderMax); --hi:@Ratio(BandHi, 0, FrequencyScale.SliderMax)">
+                                    <input type="range" min="0" max="1000" step="1" aria-label="Bas de la bande visée"
+                                           aria-valuetext="@FrequencyScale.Format(FrequencyScale.SliderToHz(_bandLow, Nyquist))"
+                                           @bind="_bandLow" @bind:event="oninput" @bind:after="OnBandChanged" />
+                                    <input type="range" min="0" max="1000" step="1" aria-label="Haut de la bande visée"
+                                           aria-valuetext="@FrequencyScale.Format(FrequencyScale.SliderToHz(_bandHigh, Nyquist))"
+                                           @bind="_bandHigh" @bind:event="oninput" @bind:after="OnBandChanged" />
+                                </div>
+                                <span class="scrap-slider__bound" aria-hidden="true">max</span>
+                            </div>
+                            <p class="dg-note">
+                                @if (BandIsFull)
+                                {
+                                    <text>Spectre entier&nbsp;: destruction d'octets brute.</text>
+                                }
+                                else
+                                {
+                                    <text>La dégradation est filtrée pour ne s'entendre que dans cette bande.</text>
+                                }
+                            </p>
+                        </div>
+
+                        <label class="scrap-choice">
+                            <input type="checkbox" class="scrap-switch" role="switch" @bind="_showBandBars" />
+                            Afficher les limites de bande
+                        </label>
+                        <label class="scrap-choice">
+                            <input type="checkbox" class="scrap-switch" role="switch" @bind="_opts.ProtectHeader" />
+                            Protéger le header (@_header!.PayloadStart o)
+                        </label>
+                    </div>
+                </details>
+
+                <details class="scrap-disclosure" open>
+                    <summary><ScrapIcon Name="chevron-right" Size="16" />Écoute</summary>
+                    <div class="scrap-disclosure__body">
+                        <ScrapSlider Id="preRoll" Label="Pré-roll" ValueText="@($"{PreRollSeconds:0.0} s")"
+                                     MinLabel="0" MaxLabel="10" @bind-Value="_preRollTenths" />
+                        <p class="dg-note">La lecture se replace ce temps avant le premier octet détruit.</p>
+
+                        <label class="scrap-choice">
+                            <input type="checkbox" class="scrap-switch" role="switch" checked="@_loopEnabled" @onchange="OnLoopToggled" />
+                            Boucler sur la zone détruite
+                        </label>
+                    </div>
+                </details>
+            }
+        </div>
+
+        @if (_buffer is not null)
+        {
+            <div class="dg-actions">
+                <div class="dg-actions__row">
+                    <button type="button" class="scrap-btn scrap-btn--ghost scrap-btn--s" @onclick="Undo" disabled="@(!(_journal?.CanUndo ?? false))">
+                        Annuler
+                    </button>
+                    <button type="button" class="scrap-btn scrap-btn--ghost scrap-btn--s" @onclick="Redo" disabled="@(!(_journal?.CanRedo ?? false))">
+                        Rétablir
+                    </button>
+                    <button type="button" class="scrap-btn scrap-btn--ghost scrap-btn--s" @onclick="ResetAll">
+                        Original
+                    </button>
+                </div>
+                <button type="button" class="scrap-btn scrap-btn--primary" @onclick="ApplyPass">
+                    <ScrapIcon Name="bolt" Size="16" /> Détruire
+                </button>
+            </div>
+        }
+    </aside>
+
+    <footer class="scrap-statusbar dg-status" aria-label="Barre d'état">
+        <span class="scrap-statusbar__item" role="status">@_status</span>
+        <span class="scrap-statusbar__spacer" aria-hidden="true"></span>
+        @if (_buffer is not null)
+        {
+            <span class="scrap-statusbar__item">@(_journal?.History.Count ?? 0) passe(s)</span>
+            <span class="scrap-statusbar__item">@Fmt(_totalChanged) modifiés</span>
+        }
+    </footer>
 </div>
 
 @code {
@@ -474,22 +414,14 @@
     private int _xorMask = 0xFF;
     private int _fixedVal = 0xFF;
 
-    // ---------- repli des modules ----------
-
-    private enum Sec { Source, Destruction, Ciblage, Ecoute }
-
-    // On mémorise ce qui est fermé, pas ce qui est ouvert : tout est déplié au départ.
-    private readonly HashSet<Sec> _collapsed = new();
-
-    private bool IsOpen(Sec s) => !_collapsed.Contains(s);
-    private string Open(Sec s) => IsOpen(s) ? "open" : "";
-    private void Toggle(Sec s) { if (!_collapsed.Remove(s)) _collapsed.Add(s); }
-
     private double RegionLo => Math.Min(_regionStart, _regionEnd);
     private double RegionHi => Math.Max(_regionStart, _regionEnd);
     private double PreRollSeconds => _preRollTenths / 10.0;
 
     private double TotalSeconds => _header?.Duration?.TotalSeconds ?? 0;
+
+    /// <summary>« 44100 Hz, 2 ch, 16 bits » : la fiche technique du fichier chargé.</summary>
+    private string FormatLabel => _header?.Wav is { } w ? $"{w.SampleRate} Hz, {w.Channels} ch, {w.BitsPerSample} bits" : "";
 
     /// <summary>Libellé d'un instant, en s ou ms selon l'échelle visible.</summary>
     private string Stamp(double fileFraction)
@@ -523,18 +455,10 @@
     private double HighHz => FrequencyScale.SliderToHz(BandHi, Nyquist);
     private bool BandIsFull => BandLo == 0 && BandHi == FrequencyScale.SliderMax;
 
-    /// <summary>Remplissage de la piste d'un slider, pour la variable CSS --pct.</summary>
-    private static string Pct(int value, int min, int max)
-    {
-        if (max <= min) return "0%";
-        double t = (value - (double)min) / (max - min);
-        return (Math.Clamp(t, 0, 1) * 100).ToString("0.##", System.Globalization.CultureInfo.InvariantCulture) + "%";
-    }
-
     /// <summary>
-    /// Même position, mais en ratio 0..1 — pour --lo/--hi du curseur double, dont
-    /// le remplissage se cale sur le CENTRE des poignées et doit donc entrer dans
-    /// un calc() avec une largeur (voir .sld2-track dans chrome.css). Un
+    /// Position en ratio 0..1, pour --lo/--hi du curseur double, dont le
+    /// remplissage se cale sur le CENTRE des poignées et doit donc entrer dans un
+    /// calc() avec une largeur (voir .dg-range2__track dans chrome.css). Un
     /// pourcentage ne s'y multiplierait pas.
     /// </summary>
     private static string Ratio(int value, int min, int max)

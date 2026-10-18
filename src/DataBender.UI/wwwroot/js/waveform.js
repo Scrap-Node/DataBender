@@ -121,9 +121,9 @@ window.dataBender = {
             if (e.code !== 'Space' && e.key !== ' ') return;
             const t = e.target;
             // ne pas voler l'espace à une saisie de texte (champ seed, etc.)
-            // ni à un entête de module, où il sert à replier/déplier
+            // ni à l'entête d'un accordéon, où il sert à replier/déplier
             if (t && (t.isContentEditable || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT'
-                      || t.closest('.mod-head'))) return;
+                      || t.closest('summary'))) return;
             if (t && t.tagName === 'INPUT' && t.type !== 'range' && t.type !== 'checkbox') return;
             if (!Object.keys(this._audio).length && !this._dotnet) return;
             // empêche le scroll de page et l'activation du bouton qui a le focus
@@ -143,7 +143,7 @@ window.dataBender = {
     /// Position horizontale du pointeur, en fraction [0,1] de la zone DESSINÉE
     /// d'un élément : sa padding-box, celle où s'inscrivent les canvas et les
     /// repères en position:absolute — pas sa border-box (getBoundingClientRect),
-    /// qui compte en plus la bordure de --scrap-border-w. Même helper que
+    /// qui compte en plus la bordure de l'écran. Même helper que
     /// dataGlitch.js. null si l'élément n'a pas de largeur.
     _fractionIn(e, el) {
         const w = el.clientWidth;
@@ -277,8 +277,8 @@ window.dataBender = {
 
     _draw(p) {
         // trace neutre pour l'intact, trace cuivre pour l'abîmé — jamais l'inverse
-        if (p.origMin) this._drawWave('origCanvas', p.origMin, p.origMax, '--scrap-trace');
-        if (p.destMin) this._drawWave('destCanvas', p.destMin, p.destMax, '--scrap-trace-hot');
+        if (p.origMin) this._drawWave('origCanvas', p.origMin, p.origMax, '--dg-trace');
+        if (p.destMin) this._drawWave('destCanvas', p.destMin, p.destMax, '--dg-trace-hot');
         if (p.diff) this._drawDiff('diffCanvas', p.diff);
         if (p.spectro) this._drawSpectro('spectroCanvas', p.spectro);
         this._applyBand(p.band);
@@ -302,9 +302,9 @@ window.dataBender = {
         // couvre l'intégralité du domaine. Elle s'inverse en thème clair
         // (plancher = papier, crête = encre) — d'où trois tokens plutôt
         // qu'une rampe par canal codée en dur.
-        const s0 = scrapTheme.rgb('--scrap-spectro-0');
-        const s1 = scrapTheme.rgb('--scrap-spectro-1');
-        const s2 = scrapTheme.rgb('--scrap-spectro-2');
+        const s0 = scrapTheme.rgb('--dg-spectro-0');
+        const s1 = scrapTheme.rgb('--dg-spectro-1');
+        const s2 = scrapTheme.rgb('--dg-spectro-2');
         const lut = new Uint8Array(256 * 3);
         for (let i = 0; i < 256; i++) {
             // Exposants conservés de la rampe ambre d'origine : sans eux le
@@ -362,7 +362,7 @@ window.dataBender = {
             const { ctx, w, h } = p;
             const { min, max } = this._overview;
             const n = min.length, mid = h / 2;
-            ctx.fillStyle = scrapTheme.rgba('--scrap-trace', 0.85);
+            ctx.fillStyle = scrapTheme.rgba('--dg-trace', 0.85);
             ctx.beginPath();
             ctx.moveTo(0, mid);
             for (let i = 0; i < n; i++) ctx.lineTo((i / n) * w, mid - max[i] * mid);
@@ -449,7 +449,7 @@ window.dataBender = {
         return { ctx, w, h };
     },
 
-    // token : nom de custom property ('--scrap-trace' / '--scrap-trace-hot'),
+    // token : nom de custom property ('--dg-trace' / '--dg-trace-hot'),
     // pas un triplet "r,g,b" — voir les deux appels dans _draw ci-dessus.
     _drawWave(id, min, max, token) {
         const p = this._prep(id);
@@ -457,7 +457,7 @@ window.dataBender = {
         const { ctx, w, h } = p;
         const mid = h / 2;
 
-        ctx.strokeStyle = scrapTheme.color('--scrap-screen-line');
+        ctx.strokeStyle = scrapTheme.color('--dg-screen-line');
         ctx.lineWidth = 1;
         ctx.beginPath(); ctx.moveTo(0, mid); ctx.lineTo(w, mid); ctx.stroke();
 
@@ -482,8 +482,8 @@ window.dataBender = {
         // de la rampe s'inverse selon le thème (sur papier, "plus de dégâts"
         // veut dire plus SOMBRE ; sur la plaque noire, plus CLAIR). Hissées
         // hors de la boucle : un getComputedStyle par colonne serait ruineux.
-        const lo = scrapTheme.rgb('--scrap-diff-lo');
-        const hi = scrapTheme.rgb('--scrap-diff-hi');
+        const lo = scrapTheme.rgb('--dg-diff-lo');
+        const hi = scrapTheme.rgb('--dg-diff-hi');
         for (let i = 0; i < n; i++) {
             const d = Math.min(1, Math.max(0, diff[i]));
             if (d <= 0) continue;

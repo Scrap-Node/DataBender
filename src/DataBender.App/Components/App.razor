@@ -1,5 +1,5 @@
 ﻿<!DOCTYPE html>
-<html lang="en">
+<html lang="fr">
 
 <head>
     <meta charset="utf-8" />
@@ -9,9 +9,11 @@
          entre l'app web et l'app desktop) : ses assets sont donc exposés sous
          le préfixe _content/DataBender.UI/, jamais en chemin nu — un chemin
          nu ici a déjà produit un 404 silencieux laissant `window.dataBender`
-         undefined selon l'hôte qui sert cette page. Les tokens et la coquille
-         (app.css, chrome.css) viennent en revanche de DataGlitchCore.Ui,
-         partagée avec DataMosher — donc sous _content/DataGlitchCore.Ui/. -->
+         undefined selon l'hôte qui sert cette page. La feuille de Scrap UI
+         (lib/scrap-ui/scrap-ui.css), les jetons Data et la coquille (app.css,
+         chrome.css) viennent en revanche de DataGlitchCore.Ui, partagée avec
+         DataMosher — donc sous _content/DataGlitchCore.Ui/, dans cet ordre. -->
+    <link rel="stylesheet" href="@Assets["_content/DataGlitchCore.Ui/lib/scrap-ui/scrap-ui.css"]" />
     <link rel="stylesheet" href="@Assets["_content/DataGlitchCore.Ui/app.css"]" />
     <link rel="stylesheet" href="@Assets["_content/DataGlitchCore.Ui/chrome.css"]" />
     <link rel="stylesheet" href="@Assets["DataBender.App.styles.css"]" />

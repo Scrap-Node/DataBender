@@ -1,10 +1,11 @@
-/* Spécifique à DataBender : la coquille générique vient de chrome.css
-   (DataGlitchCore.Ui, consommée via DataGlitchCore.Ui.csproj — voir le
-   commentaire dans DataBender.UI.csproj). Rien ici que la troisième voie
-   « spectro » et les repères de bande de fréquence, propres à l'audio et
-   absents de DataMosher. */
+/* Propre à DataBender : la coquille générique vient de chrome.css
+   (DataGlitchCore.Ui), elle-même posée sur @scrap-node/scrap-ui. Rien ici
+   que la voie du spectre et les repères de bande de fréquence, propres à
+   l'audio et absents de DataMosher. */
 
-.spectro-lane { flex: 1.2 1 0; }
+.spectro-lane {
+    flex: 1.2 1 0;
+}
 
 /* --- repères de fréquence --- */
 
@@ -14,14 +15,16 @@
     pointer-events: none;
 }
 
-.band.off { display: none; }
+.band.off {
+    display: none;
+}
 
 .band-fill {
     position: absolute;
     left: 0;
     right: 0;
     background: color-mix(in srgb, var(--scrap-accent) 8%, transparent);
-    box-shadow: inset 0 0 0 var(--scrap-border-w) var(--scrap-accent);
+    box-shadow: inset 0 0 0 1px var(--scrap-accent);
 }
 
 .band-bar {
@@ -30,26 +33,15 @@
     right: 0;
     height: 0;
     margin-bottom: -1px;
-    border-top: var(--scrap-border-w) dashed var(--scrap-accent);
-    /* flou zéro, comme partout dans la charte : pas de drop-shadow ici */
+    border-top: 1px dashed var(--scrap-accent);
 }
 
 /* --- zone temporelle --- */
 
-/* Les poignées couvrent toute la hauteur des voies, entêtes comprises : en
-   zone entière, la zone de préhension de la poignée de gauche (20 px)
-   recouvrait le tiers gauche des boutons ▶, et un clic y lançait un drag au
-   lieu de la lecture. L'entête passe au-dessus ; la poignée reste saisissable
-   sur toute la hauteur des écrans. */
-.lane-head {
-    position: relative;
-    z-index: 1;
-}
-
 /* Calée sur la padding-box des écrans (canvas et têtes de lecture y vivent),
-   pas sur leur bordure : sinon une poignée à la fraction f ne tombait pas
-   sur le même pixel que l'échantillon f. */
+   pas sur leur bordure d'1 px : sinon une poignée à la fraction f ne tombait
+   pas sur le même pixel que l'échantillon f. */
 .region {
-    left: var(--scrap-border-w);
-    right: var(--scrap-border-w);
+    left: 1px;
+    right: 1px;
 }
