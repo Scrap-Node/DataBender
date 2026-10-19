@@ -1,0 +1,342 @@
+// La scène : écrans de tracé sur fond creusé, encre pour les repères, cuivre
+// pour ce qui est détruit et pour la zone ciblée.
+
+:host {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+  padding: var(--scrap-space-3);
+}
+
+// Aucun fichier : un cadre en pointillé, et ce qu'il faut faire
+.blank {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--scrap-line-strong);
+  border-radius: var(--scrap-radius-l);
+}
+
+.viz {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: var(--scrap-space-2);
+  min-width: 0;
+}
+
+// ---------- barre de vue : mini-carte et zoom ----------
+
+.viewbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--scrap-space-3);
+}
+
+.overview {
+  position: relative;
+  flex: 1 1 auto;
+  height: 32px;
+  min-width: 0;
+  border: 1px solid var(--scrap-line);
+  border-radius: var(--scrap-radius-m);
+  background: var(--scrap-sunken);
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+}
+
+.overview:active {
+  cursor: grabbing;
+}
+
+canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.ov-region,
+.ov-window,
+.ov-head {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  pointer-events: none;
+}
+
+.ov-region {
+  border-left: 1px solid var(--scrap-accent);
+  border-right: 1px solid var(--scrap-accent);
+  background: color-mix(in srgb, var(--scrap-accent) 18%, transparent);
+}
+
+// la fenêtre visible : le repère « vous êtes ici »
+.ov-window {
+  min-width: 2px;
+  background: color-mix(in srgb, var(--scrap-ink) 6%, transparent);
+  box-shadow: inset 0 0 0 1px var(--scrap-ink-faint);
+}
+
+.ov-head {
+  width: 2px;
+  background: var(--scrap-data-playhead);
+  opacity: 0.8;
+}
+
+.zoomctl {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+
+  .axis {
+    margin: 0 var(--scrap-space-2) 0 0;
+  }
+}
+
+// ---------- voies ----------
+
+.lanes {
+  position: relative;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--scrap-space-2);
+  min-height: 0;
+}
+
+.lane {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--scrap-space-1);
+  min-height: 0;
+}
+
+.spectro-lane {
+  flex: 1.2 1 0;
+}
+
+// L'entête passe au-dessus du calque de zone : ses boutons restent cliquables
+.lane-head {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--scrap-space-2);
+  min-height: var(--scrap-control-s);
+  padding-left: 6px;
+}
+
+.tag {
+  color: var(--scrap-ink-muted);
+  font-size: var(--scrap-fs-s);
+  font-weight: var(--scrap-weight-strong);
+}
+
+.lane.active .tag {
+  color: var(--scrap-ink-strong);
+}
+
+.axis {
+  margin-left: auto;
+  color: var(--scrap-ink-faint);
+  font-size: var(--scrap-fs-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+// La voie que joue Espace
+.live {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  border-radius: var(--scrap-radius-s);
+  background: var(--scrap-accent);
+  color: var(--scrap-accent-ink);
+  font-size: var(--scrap-fs-xs);
+  font-weight: var(--scrap-weight-strong);
+}
+
+// Bouton d'écoute : en cuivre sur la voie active, plein pendant la lecture
+.lane.active .cue {
+  color: var(--scrap-accent-text);
+}
+
+.lane.active .cue[aria-pressed='true'] {
+  background: var(--scrap-accent);
+  color: var(--scrap-accent-ink);
+}
+
+// ---------- écrans de tracé ----------
+
+.screen {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 80px;
+  border: 1px solid var(--scrap-line);
+  border-radius: var(--scrap-radius-m);
+  background: var(--scrap-sunken);
+  overflow: hidden;
+  cursor: crosshair;
+}
+
+// Grain léger, au-dessus du tracé ; il ne bloque pas les poignées
+.screen::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--scrap-grain-url);
+  opacity: var(--scrap-grain-opacity);
+  mix-blend-mode: overlay;
+  pointer-events: none;
+}
+
+.playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--scrap-data-playhead);
+  pointer-events: none;
+}
+
+// ---------- bande visée, sur le spectre ----------
+
+.band {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.band-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: color-mix(in srgb, var(--scrap-accent) 8%, transparent);
+  box-shadow: inset 0 0 0 1px var(--scrap-accent);
+}
+
+.band-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 0;
+  margin-bottom: -1px;
+  border-top: 1px dashed var(--scrap-accent);
+}
+
+// ---------- zone ciblée et boucle ----------
+
+// Calée sur la padding-box des écrans, où vivent canvas et têtes de lecture,
+// et non sur leur bordure d'un pixel : sinon une poignée posée à la fraction f
+// ne tomberait pas sur le même pixel que l'échantillon f.
+.region {
+  position: absolute;
+  inset: 0 1px;
+  pointer-events: none;
+}
+
+.shade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  background: var(--scrap-data-shade);
+}
+
+.shade--left {
+  left: 0;
+}
+
+.handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--scrap-accent);
+  pointer-events: auto;
+  cursor: ew-resize;
+  touch-action: none;
+
+  // zone de préhension large mais invisible
+  &::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -9px;
+    width: 20px;
+  }
+
+  // la prise, au milieu de la hauteur
+  &::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    left: -5px;
+    width: 12px;
+    height: 28px;
+    margin-top: -14px;
+    border: 2px solid var(--scrap-surface);
+    border-radius: 6px;
+    background: var(--scrap-accent);
+  }
+
+  &:hover::after {
+    background: var(--scrap-accent-hover);
+  }
+
+  &:focus-visible {
+    outline: none;
+  }
+
+  &:focus-visible::after {
+    outline: var(--scrap-focus-ring);
+    outline-offset: 1px;
+  }
+}
+
+.loop-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px dashed var(--scrap-data-loop);
+  border-right: 1px dashed var(--scrap-data-loop);
+  background: color-mix(in srgb, var(--scrap-data-loop) 16%, transparent);
+}
+
+// ---------- bandeau du bas ----------
+
+.foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--scrap-space-3);
+  min-height: var(--scrap-control-s);
+}
+
+.keys {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--scrap-space-1) var(--scrap-space-2);
+  color: var(--scrap-ink-muted);
+  font-size: var(--scrap-fs-s);
+}
+
+.diff-screen {
+  position: relative;
+  flex: none;
+  height: 48px;
+  border: 1px solid var(--scrap-line);
+  border-radius: var(--scrap-radius-m);
+  background: var(--scrap-sunken);
+  overflow: hidden;
+}
