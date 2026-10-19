@@ -2,3 +2,6 @@ bin/
 obj/
 *.user
 .DS_Store
+
+# Front Angular compilé par DataBender.Server (ng build)
+src/DataBender.Server/wwwroot/

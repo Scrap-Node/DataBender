@@ -1,34 +1,16 @@
-using DataBender.App.Components;
+using DataBender.Server;
 
+// DataBender dans le navigateur : l'API sous /api et le front Angular à la
+// racine, tels que DataBender.Server les décrit. La fenêtre native
+// (DataBender.Desktop) sert exactement la même chose.
 var builder = WebApplication.CreateBuilder(args);
-
-// Add services to the container.
-builder.Services.AddRazorComponents()
-    .AddInteractiveServerComponents();
+builder.AddDataBender();
 
 var app = builder.Build();
-
-// Configure the HTTP request pipeline.
 if (!app.Environment.IsDevelopment())
 {
-    app.UseExceptionHandler("/Error", createScopeForErrors: true);
-    // The default HSTS value is 30 days. You may want to change this for production scenarios, see https://aka.ms/aspnetcore-hsts.
+    app.UseExceptionHandler();
     app.UseHsts();
 }
-
-app.UseAntiforgery();
-
-app.MapStaticAssets();
-app.MapRazorComponents<App>()
-    .AddInteractiveServerRenderMode()
-    // Home.razor (avec son @page "/") vit dans DataBender.UI, pas dans cet
-    // assembly : le <Router AdditionalAssemblies="..."> de Routes.razor
-    // suffit pour la navigation côté client une fois le circuit ouvert,
-    // mais PAS pour la toute première requête HTTP — MapRazorComponents a
-    // son propre mécanisme de découverte de pages, indépendant du Router,
-    // et ne regarde par défaut que l'assembly de App. Sans cette ligne,
-    // "/" 404 avant même d'atteindre Blazor ("/Error", resté dans cet
-    // assembly, fonctionnait déjà — c'est ce qui a permis d'isoler le bug).
-    .AddAdditionalAssemblies(typeof(DataBender.UI.Pages.Home).Assembly);
-
+app.MapDataBender();
 app.Run();
