@@ -9,13 +9,11 @@ message explicite.
 
 ## Lancer
 
-Toutes les commandes ci-dessous supposent d'être à la racine du dépôt :
+Il faut le SDK .NET 9 et **Node.js** (version LTS) : la compilation construit aussi
+le front Angular (`npm ci` au premier passage, puis `ng build`). Toutes les
+commandes ci-dessous supposent d'être à la racine du dépôt.
 
-```bash
-cd /chemin/vers/DataBender   # une fois, en début de session
-```
-
-**En navigateur**, pour développer (rechargement à chaud) :
+**En navigateur** :
 
 ```bash
 dotnet run --project src/DataBender.App --launch-profile http
@@ -23,11 +21,19 @@ dotnet run --project src/DataBender.App --launch-profile http
 
 Puis ouvrir <http://localhost:5035>.
 
-> Le profil `http` est important : il met `ASPNETCORE_ENVIRONMENT=Development`,
-> sans quoi ASP.NET ne sert pas les *static web assets* (le CSS scoped renvoie 500).
+**Pour travailler le front** avec rechargement à chaud, l'API tourne à côté et
+`ng serve` lui renvoie les appels `/api` :
 
-**En fenêtre native macOS**, sans navigateur — c'est le même moteur (Blazor
-Server) hébergé dans une fenêtre WKWebView plutôt que dans Safari/Chrome :
+```bash
+dotnet run --project src/DataBender.App --launch-profile http -p:SkipWebBuild=true
+cd src/DataBender.Web && npm start   # http://localhost:4200
+```
+
+`-p:SkipWebBuild=true` saute la compilation du front, pour travailler sur l'API
+seule.
+
+**En fenêtre native macOS**, sans navigateur : le même serveur, hébergé dans une
+fenêtre WKWebView plutôt que dans Safari ou Chrome.
 
 ```bash
 dotnet publish src/DataBender.Desktop -c Release -r osx-arm64 --self-contained
@@ -47,52 +53,68 @@ section *App macOS* plus bas) — pas d'étape manuelle.
 ## Tests
 
 ```bash
-dotnet test
+dotnet test                          # moteur, API
+cd src/DataBender.Web && npm test    # logique du front
 ```
 
 ## Direction artistique
 
-Palette relevée au pixel sur le kit de sliders fourni : fond `#191816`, carte
-`#262626`, accent `#FAA727`, liseré de carte `#3F3F3F`. Typographie **Montserrat**,
-auto-hébergée (variable, subset latin, 36 Ko) — un outil local ne doit pas dépendre
-du réseau pour s'afficher.
+L'interface est construite avec **`@scrap-node/scrap-ui`**, la lib commune des
+projets Scrap Node : jetons, thèmes clair et sombre, coquille d'application et
+composants (curseurs, curseur double, listes, interrupteurs, zone de dépôt,
+encadrés, barre d'état). DataBender n'y ajoute que sa scène : les écrans de tracé
+et leurs repères.
 
-Deux règles tiennent tout l'écran :
+Deux règles tiennent l'écran :
 
-- **l'ambre ne sert qu'à deux choses** — ce qui est actif, et ce qui est détruit.
-  L'original est toujours gris. Un écran entièrement ambre veut dire qu'il ne reste
-  rien d'intact.
-- **le blanc chaud est réservé à la lecture** — tête de lecture et zone de boucle.
-  Il ne désigne jamais une destruction.
+- **le cuivre ne sert qu'à deux choses** — ce qui est actif, et ce qui est détruit.
+  L'original est toujours gris. Une voie détruite entièrement cuivre veut dire qu'il
+  ne reste rien d'intact.
+- **l'encre est réservée à la lecture** — la tête de lecture ; la boucle est
+  bleu-gris. Ni l'une ni l'autre ne désigne jamais une destruction.
 
-Deux valeurs du kit ont dû être relevées pour rester lisibles : la piste inactive
-des sliders (`#535353` → `#757575`, sous les 3:1 exigés pour un élément d'interface)
-et le texte explicatif. Le reste est conforme à la source.
+Les canvas lisent les couleurs des jetons de données de la lib
+(`--scrap-data-original`, `-altered`, `-diff-lo`/`-hi`, `-spectro-0` à `-2`) par
+`ScrapTheme.color()`, et se redessinent quand le thème change.
 
-### Repli et défilement des modules
-
-Le panneau est une colonne de modules repliables. Quand plusieurs sont ouverts en
-même temps, chacun cède de la hauteur mais **défile à l'intérieur** plutôt que de
-rogner son contenu ; un plancher l'empêche de se réduire à une fente inutilisable.
-Le plancher est calé pour qu'à hauteur d'écran courante les quatre modules ouverts
-tiennent dans la colonne : on garde alors un seul niveau de défilement. Sur un écran
-très court, la colonne prend le relais en plus.
-
-Les modules sont des `<div>` pilotés par le composant, **pas des `<details>`** :
-ce dernier ne laisse pas son contenu se contraindre à la hauteur disponible — ni en
-flex, ni en grid, ni par `max-height` — et le corps débordait en silence au lieu de
-défiler. L'entête est un `<button aria-expanded>`, ce qui reste le motif accessible
-attendu pour une section repliable.
+L'inspecteur est une colonne de sections repliables (`details[scrap-disclosure]`)
+qui défile d'un seul tenant ; les actions (Annuler, Rétablir, Original, Détruire)
+restent en bas, toujours à portée.
 
 ## Architecture
 
 | Projet | Rôle |
 |---|---|
-| `src/DataBender.Core` | Moteur, sans aucune dépendance UI — testable seul |
-| `src/DataBender.UI` | `Home.razor` + son CSS scoped + `app.css`/`waveform.js`/la police, en Razor Class Library — consommée par les deux hôtes ci-dessous, sans rien dupliquer |
-| `src/DataBender.App` | Hôte web (Blazor Interactive Server, `Sdk.Web`), ouvert dans un navigateur |
-| `src/DataBender.Desktop` | Hôte natif macOS : le même Blazor Server, hébergé dans une fenêtre Photino (WKWebView) au lieu d'un navigateur |
-| `tests/DataBender.Core.Tests` | Tests unitaires du moteur |
+| `src/DataBender.Core` | Moteur audio, sans aucune dépendance d'interface — testable seul |
+| `src/DataBender.Server` | L'API (`/api`) et le service du front, partagés par les deux hôtes ; compile `DataBender.Web` dans son `wwwroot` |
+| `src/DataBender.Web` | Le front, en Angular, sur `@scrap-node/scrap-ui` |
+| `src/DataBender.App` | Hôte web, ouvert dans un navigateur |
+| `src/DataBender.Desktop` | Hôte natif : le même serveur, dans une fenêtre Photino au lieu d'un navigateur |
+| `tests/DataBender.Core.Tests` | Tests du moteur |
+| `tests/DataBender.Server.Tests` | Tests de l'API, sur un serveur en mémoire |
+
+Le moteur partagé avec DataMosher, `DataGlitchCore`, arrive par le sous-module
+du même nom.
+
+### Le serveur et le front
+
+Les octets ne quittent jamais .NET : le serveur garde, pour chaque fichier chargé,
+l'original, l'état courant et le journal des passes. Il en garde trois au plus et
+oublie ceux qui restent trente minutes sans requête. Le front ne reçoit que de quoi
+dessiner et écouter :
+
+| Requête | Rôle |
+|---|---|
+| `POST /api/files` | charge un WAV ; le corps est déjà coupé au cap, `X-File-Size` dit la taille réelle |
+| `GET /api/files/{id}/view?start=&end=` | enveloppes original et détruit, diff et spectrogramme de la fenêtre visible |
+| `POST /api/files/{id}/passes` | une passe de destruction ; renvoie l'historique, la boucle et la position de pré-roll |
+| `POST /api/files/{id}/undo`, `redo`, `reset` | le journal |
+| `GET /api/files/{id}/audio/original`, `current` | le WAV complet, pour l'écoute |
+| `GET /api/files/{id}/export` | l'état courant, nommé `…_databent.wav` |
+
+La zone ciblée, la bande et tous les réglages vivent dans le front et partent avec
+chaque passe. Le zoom aussi se décide dans le front (`ViewWindow` y a son
+équivalent exact) : seul le recalcul des rendus passe par le serveur.
 
 ### App macOS
 
@@ -104,45 +126,21 @@ chargeant cette URL locale, et à la fermeture de la fenêtre Kestrel s'arrête
 proprement. Aucune barre d'adresse, aucun onglet, jamais de Safari lancé — la
 WKWebView n'est que le moteur de rendu interne de la fenêtre.
 
-**Pourquoi pas Photino.Blazor** (le pont "Hybrid" officiel) : il a un bug de
-course non résolu en amont, `Error: There is no browser renderer with ID 3`,
-qui bloque le tout premier rendu. Reproduit ici sur .NET 8 *et* 9, avec
-plusieurs versions de `Microsoft.AspNetCore.Components.WebView` (9.0.1, 9.0.18,
-8.0.12 — y compris la combinaison net8/WebView 8.0.12 que Photino.Blazor
-déclare pourtant comme sa cible principale), et même sur une page vide sans
-aucune logique applicative. Un ticket identique et toujours ouvert existe côté
-MAUI : [dotnet/maui#28339](https://github.com/dotnet/maui/issues/28339). On
-contourne le pont entièrement : `Photino.NET` "brut" (sans `.Blazor`) ne fait
-qu'ouvrir une fenêtre sur une URL, exactement comme un navigateur — la
-interactivité passe par le SignalR de Blazor Server normal, déjà éprouvé côté
-web.
+L'interface est une application web ordinaire, que la fenêtre charge comme le
+ferait un navigateur : [Photino.NET](https://github.com/tryphotino/photino.NET)
+"brut" ne fait qu'ouvrir une fenêtre sur une URL, sans pont natif à maintenir.
 
-**Pourquoi une Razor Class Library** (`DataBender.UI`) plutôt que Desktop
-référençant App directement : `@Assets[...]` (les liens CSS/JS fingerprintés)
-se résout au moment de la *compilation* du projet qui définit le composant, en
-fonction de *son propre* manifeste d'assets. Quand `Home.razor` vivait dans
-`DataBender.App`, ces appels étaient corrects pour le web (App = l'hôte) mais
-faux pour le desktop (App = une bibliothèque référencée, dont les assets sont
-remappés sous `_content/DataBender.App/…`) — un chemin nu y renvoyait un 404
-silencieux, laissant `window.dataBender` `undefined`. Une Razor Class Library,
-que *ni* l'un *ni* l'autre hôte n'est jamais lui-même (les deux la
-*consomment*, toujours de la même façon), rend cette résolution symétrique
-dans les deux sens.
+**Pourquoi `DataBender.Server` est une Razor Class Library** : ses fichiers
+statiques — le front compilé — sont servis par les deux hôtes, à la racine du site
+(`StaticWebAssetBasePath` vaut `/`). Depuis `bin/`, ces fichiers ne sont visibles
+qu'à travers le manifeste des ressources statiques, que l'hôte ne charge de
+lui-même qu'en environnement Development : `AddDataBender()` appelle donc
+`UseStaticWebAssets()` explicitement, sans quoi la fenêtre native n'aurait pas de
+front. Une fois publiés, les fichiers sont copiés dans le `wwwroot` de l'hôte.
 
-Piège corollaire : `MapRazorComponents<TRoot>().AddInteractiveServerRenderMode()`
-découvre les pages (`@page "..."`) *uniquement* dans l'assembly de `TRoot`,
-indépendamment du `<Router AdditionalAssemblies="...">` (qui, lui, ne joue que
-pour la navigation *après* l'ouverture du circuit). Une fois `Home.razor`
-déplacé dans `DataBender.UI`, `"/"` renvoyait un 404 brut côté web tant que
-`.AddAdditionalAssemblies(typeof(Home).Assembly)` n'était pas ajouté après
-`MapRazorComponents<App>()` — `"/Error"`, resté dans l'assembly d'App, servait
-sans problème, ce qui a permis d'isoler le bug.
-
-Un `@font-face { src: url('/fonts/...') }` avec un chemin **absolu** codé en
-dur dans `app.css` a le même problème, invisible à `@Assets[...]` (qui ne
-traite que les attributs `href`/`src` des balises, jamais les `url()` internes
-au CSS) : corrigé en chemin **relatif**, qui se résout alors par rapport à
-l'URL réelle du CSS lui-même, correcte sous les deux hôtes.
+Le front est produit pendant la compilation, après l'évaluation du projet : la cible
+qui lance `ng build` redéclare ensuite le contenu du `wwwroot`, sinon le premier
+build après un nettoyage ne le servirait pas.
 
 **Assemblage du `.app`** — `dotnet publish` seul ne produit qu'un exécutable
 nu ; macOS ne le reconnaît pas comme une application sans la structure
@@ -287,16 +285,17 @@ Opérateurs disponibles :
 
 - **Waveform** — original et détruit sur deux canvas empilés, volontairement pas
   superposés : une enveloppe qui grossit masquerait l'autre.
-- **Zone** — deux barres jaunes traversent les deux courbes d'un seul tenant ; ce
-  qui est hors zone est assombri. Les glisser met à jour l'état serveur en direct.
+- **Zone** — deux poignées cuivre traversent les voies d'un seul tenant ; ce qui
+  est hors zone est voilé. Elles se règlent aussi au clavier : flèches pour un
+  centième de la vue, `maj` et flèches pour un dixième.
 - **Diff octet** — fraction d'octets réellement modifiés par colonne. C'est une
   mesure exacte, pas une comparaison d'enveloppes (qui sature vite et sous-estime
   les gros changements).
 - **Lecture** — un bouton ▶ par courbe. Lancer une courbe met l'autre en pause :
   on compare, on ne superpose pas.
 - **Tête de lecture** — partagée par les deux courbes, pour que l'A/B reparte
-  toujours du même endroit. Un clic sur une courbe (ailleurs que sur les barres
-  jaunes) la repositionne.
+  toujours du même endroit. Un clic sur une courbe (ailleurs que sur les
+  poignées) la repositionne.
 - **Pré-roll** — après chaque destruction, la tête se replace automatiquement le
   délai choisi *avant le premier octet réellement détruit*, pour entendre la
   transition propre → glitch. Jamais avant le début du fichier : si la destruction
@@ -351,14 +350,15 @@ collés au bord, où ils indiqueraient une position fausse.
 | `clic gauche` sur une courbe | pose la tête de lecture |
 | `molette` sur un écran | zoome autour du curseur |
 | `maj`+`molette` | fait défiler la fenêtre visible |
+| `flèches` sur une poignée | déplace la borne de la zone (`maj` : dix fois plus) |
 
 Le clic droit garde la position et l'état de lecture : basculer en pleine lecture
 enchaîne sur l'autre version au même endroit du signal — c'est ce qui rend la
-différence audible immédiatement. La piste active est signalée par un liseré bleu
-et un badge ; l'autre est estompée.
+différence audible immédiatement. La piste active est signalée par son étiquette
+en encre forte et le badge `Espace` ; l'autre est estompée.
 
-L'espace n'est pas capté quand le focus est dans un champ de saisie (seed), pour
-ne pas gêner la frappe.
+L'espace n'est pas capté quand le focus est dans un champ de saisie (seed), une
+liste ou l'entête d'une section repliable, pour ne pas gêner la frappe.
 
 Pour que le basculement soit instantané, la piste détruite est préchargée après
 chaque passe — mais seulement sous 64 Mo. Au-delà, elle est récupérée à la demande
@@ -366,21 +366,21 @@ au premier basculement, plutôt que de transférer des dizaines de Mo à chaque 
 
 ## Pièges connus
 
-- **Culture et `<input>` Blazor** — les inputs sont parsés avec la culture
-  courante. En `fr-FR`, `"0.5"` n'est pas un `double` valide et la liaison échoue
-  *en silence* (le slider bouge, l'état serveur non). Toute l'UI n'utilise donc que
-  des `int` (pourcentages), convertis au moment d'appliquer la passe.
+- **Envoi coupé au cap** — le navigateur n'envoie que les octets que le serveur
+  gardera, et la taille réelle dans `X-File-Size` : un envoi que le serveur
+  cesserait de lire en route casserait la connexion. La route d'envoi lève aussi la
+  limite de 30 Mo que Kestrel impose par défaut aux requêtes.
 - **Cap RAM** — les offsets sont des `int`. Le cap doit rester < 2 Go. Pour aller
   au-delà (vidéo), il faudra passer en memory-map / fenêtre glissante.
 
 ## État
 
 Fait : moteur + journal undo/redo, destruction orientée en temps **et en fréquence**,
-zone à la souris, waveform, spectrogramme, diff octet, lecture des deux versions avec
-tête partagée, pré-roll, boucle sur la zone détruite, A/B au clavier et à la souris,
-export, **app native macOS** (même moteur, sans navigateur).
+zone à la souris et au clavier, waveform, spectrogramme, diff octet, lecture des
+deux versions avec tête partagée, pré-roll, boucle sur la zone détruite, A/B au
+clavier et à la souris, export, front Angular sur la lib commune, **app native
+macOS et Windows** (même serveur, sans navigateur).
 
 Pas encore fait : repères de bande déplaçables directement sur le spectrogramme
-(aujourd'hui ils suivent les curseurs), opérateurs travaillant directement dans
-le domaine fréquentiel, et assemblage du `.app` macOS automatisé dans le build
-(fait à la main pour l'instant — voir *App macOS* plus haut).
+(aujourd'hui ils suivent le curseur double), et opérateurs travaillant directement
+dans le domaine fréquentiel.
