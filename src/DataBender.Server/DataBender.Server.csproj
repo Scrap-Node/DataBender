@@ -41,12 +41,18 @@
     <Touch Files="wwwroot/index.html" />
   </Target>
 
-  <!-- Les fichiers produits pendant le build n'existaient pas quand le projet a
-       été évalué : on les redéclare, sinon le premier build après un nettoyage
-       ne servirait pas le front. -->
+  <!-- wwwroot n'est déclaré qu'une fois ng build passé, avec les noms présents sur
+       le disque : déclarés à l'évaluation, les fichiers d'un build précédent
+       resteraient listés après que ng build les a remplacés (leurs noms changent
+       avec leur contenu), et la définition des ressources statiques échouerait
+       sur un fichier disparu. Le Remove doit donc se faire ici, à l'évaluation :
+       dans une cible, un motif ne retire que des fichiers encore présents. -->
+  <ItemGroup>
+    <Content Remove="wwwroot/**" />
+  </ItemGroup>
+
   <Target Name="IncludeWebOutput" AfterTargets="BuildWeb" BeforeTargets="AssignTargetPaths">
     <ItemGroup>
-      <Content Remove="wwwroot/**" />
       <Content Include="wwwroot/**" />
     </ItemGroup>
   </Target>

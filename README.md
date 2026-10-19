@@ -138,9 +138,11 @@ lui-même qu'en environnement Development : `AddDataBender()` appelle donc
 `UseStaticWebAssets()` explicitement, sans quoi la fenêtre native n'aurait pas de
 front. Une fois publiés, les fichiers sont copiés dans le `wwwroot` de l'hôte.
 
-Le front est produit pendant la compilation, après l'évaluation du projet : la cible
-qui lance `ng build` redéclare ensuite le contenu du `wwwroot`, sinon le premier
-build après un nettoyage ne le servirait pas.
+Le front est produit pendant la compilation, après l'évaluation du projet, et ses
+fichiers changent de nom avec leur contenu (`main-<hash>.js`). Le `wwwroot` n'est
+donc déclaré qu'une fois `ng build` passé, avec les noms présents sur le disque :
+déclaré à l'évaluation, il garderait les fichiers du build précédent, et la
+définition des ressources statiques échouerait sur un fichier disparu.
 
 **Assemblage du `.app`** — `dotnet publish` seul ne produit qu'un exécutable
 nu ; macOS ne le reconnaît pas comme une application sans la structure
