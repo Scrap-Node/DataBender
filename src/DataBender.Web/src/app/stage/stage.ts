@@ -19,7 +19,7 @@ import {
   ScrapKbd,
   ScrapTheme,
   ScrapTooltip,
-} from '@scrap-node/scrap-ui';
+} from '@scrapnode/scrap-ui';
 import type { ViewData } from '../core/api';
 import { MIN_HZ, SLIDER_MAX, formatHz } from '../core/frequency-scale';
 import { formatPercent, formatSpan } from '../core/format';

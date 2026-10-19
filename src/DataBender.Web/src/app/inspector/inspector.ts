@@ -15,7 +15,7 @@ import {
   ScrapSelect,
   ScrapSlider,
   ScrapSwitch,
-} from '@scrap-node/scrap-ui';
+} from '@scrapnode/scrap-ui';
 import type { Operator } from '../core/api';
 import { formatHz, sliderToHz } from '../core/frequency-scale';
 import { formatBytes, formatHex, formatSeconds, formatStamp } from '../core/format';

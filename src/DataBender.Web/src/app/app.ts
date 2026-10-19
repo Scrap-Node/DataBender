@@ -12,7 +12,7 @@ import {
   ScrapStatusSpacer,
   ScrapStatusbar,
   ScrapThemeToggle,
-} from '@scrap-node/scrap-ui';
+} from '@scrapnode/scrap-ui';
 import { formatBytes } from './core/format';
 import { Player } from './core/player';
 import { Workspace } from './core/workspace';

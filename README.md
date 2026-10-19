@@ -59,7 +59,7 @@ cd src/DataBender.Web && npm test    # logique du front
 
 ## Direction artistique
 
-L'interface est construite avec **`@scrap-node/scrap-ui`**, la lib commune des
+L'interface est construite avec **`@scrapnode/scrap-ui`**, la lib commune des
 projets Scrap Node : jetons, thèmes clair et sombre, coquille d'application et
 composants (curseurs, curseur double, listes, interrupteurs, zone de dépôt,
 encadrés, barre d'état). DataBender n'y ajoute que sa scène : les écrans de tracé
@@ -87,7 +87,7 @@ restent en bas, toujours à portée.
 |---|---|
 | `src/DataBender.Core` | Moteur audio, sans aucune dépendance d'interface — testable seul |
 | `src/DataBender.Server` | L'API (`/api`) et le service du front, partagés par les deux hôtes ; compile `DataBender.Web` dans son `wwwroot` |
-| `src/DataBender.Web` | Le front, en Angular, sur `@scrap-node/scrap-ui` |
+| `src/DataBender.Web` | Le front, en Angular, sur `@scrapnode/scrap-ui` |
 | `src/DataBender.App` | Hôte web, ouvert dans un navigateur |
 | `src/DataBender.Desktop` | Hôte natif : le même serveur, dans une fenêtre Photino au lieu d'un navigateur |
 | `tests/DataBender.Core.Tests` | Tests du moteur |
