@@ -1,0 +1,222 @@
+<div class="scroll">
+  <details scrap-disclosure summary="Source" [open]="true">
+    <scrap-dropzone
+      [label]="ws.file() ? 'Remplacer le fichier' : 'Dépose un WAV, ou clique pour le choisir'"
+      hint="WAV en PCM, de 8 à 32 bits."
+      accept=".wav,audio/wav,audio/x-wav"
+      [disabled]="ws.loading()"
+      (files)="onFiles($event)"
+      (rejected)="onRejected()"
+    />
+
+    @if (ws.error(); as error) {
+      <scrap-callout tone="danger" role="alert">{{ error }}</scrap-callout>
+    }
+
+    @if (ws.file(); as file) {
+      <dl scrap-props>
+        <div scrap-prop label="Taille">{{ size() }}</div>
+        <div scrap-prop label="Format">{{ formatLabel() }}</div>
+        <div scrap-prop label="Durée">{{ duration() }}</div>
+      </dl>
+      @if (file.truncated) {
+        <scrap-callout tone="warning">Tronqué au cap RAM ({{ file.maxMb }}&nbsp;Mo).</scrap-callout>
+      }
+    }
+
+    <scrap-slider
+      label="Cap RAM"
+      showValue
+      unit="Mo"
+      [min]="50"
+      [max]="ws.limits().maxMbCeiling"
+      [step]="50"
+      [(value)]="ws.maxMb"
+    />
+    <p class="note">
+      S'applique au prochain chargement. Coût mémoire réel&nbsp;: le double du cap (original et
+      version détruite).
+    </p>
+  </details>
+
+  @if (ws.file(); as file) {
+    <details scrap-disclosure summary="Destruction" [open]="true">
+      <scrap-select label="Opérateur" [(value)]="ws.operator">
+        @for (op of operators; track op.value) {
+          <scrap-option [value]="op.value">{{ op.label }}</scrap-option>
+        }
+      </scrap-select>
+
+      <scrap-slider label="Densité" showValue unit="%" [(value)]="ws.densityPct" />
+      <scrap-slider
+        label="Taille de bloc"
+        showValue
+        unit="o"
+        [min]="1"
+        [max]="4096"
+        [(value)]="ws.blockSize"
+      />
+
+      @switch (ws.operator()) {
+        @case ('Xor') {
+          <scrap-slider
+            label="Masque XOR"
+            showValue
+            [min]="1"
+            [max]="255"
+            [format]="hex"
+            [(value)]="ws.xorMask"
+          />
+        }
+        @case ('Fixed') {
+          <scrap-slider
+            label="Valeur fixe"
+            showValue
+            [min]="0"
+            [max]="255"
+            [format]="hex"
+            [(value)]="ws.fixedValue"
+          />
+        }
+        @case ('BitShift') {
+          <scrap-slider
+            label="Rotation de bits"
+            showValue
+            [min]="1"
+            [max]="7"
+            [(value)]="ws.bitRotate"
+          />
+        }
+        @case ('ShiftBlock') {
+          <scrap-slider
+            label="Décalage max"
+            showValue
+            unit="blocs"
+            [min]="1"
+            [max]="64"
+            [(value)]="ws.maxShiftBlocks"
+          />
+        }
+      }
+
+      <label scrapChoice>
+        <input
+          type="checkbox"
+          scrapSwitch
+          [checked]="ws.seedFixed()"
+          (change)="ws.seedFixed.set(checked($event))"
+        />
+        Seed fixe (reproductible)
+      </label>
+      @if (ws.seedFixed()) {
+        <scrap-number-field class="seed" label="Valeur du seed" [(value)]="ws.seedValue" />
+      }
+    </details>
+
+    <details scrap-disclosure summary="Ciblage" [open]="true">
+      <div class="field">
+        <span class="field__label"
+          >Zone temporelle <small>{{ zoneLabel() }}</small></span
+        >
+        <p class="note">
+          Glisse les deux poignées cuivre sur les voies. Un clic ailleurs pose la tête de lecture.
+          Molette pour zoomer, <kbd scrap-kbd>Maj</kbd> et molette pour défiler.
+        </p>
+      </div>
+
+      <scrap-range-slider
+        label="Bande visée"
+        showValue
+        [max]="1000"
+        [format]="hertz"
+        [(low)]="ws.bandLow"
+        [(high)]="ws.bandHigh"
+      />
+      <p class="note">
+        @if (ws.bandIsFull()) {
+          Spectre entier&nbsp;: destruction d'octets brute.
+        } @else {
+          La dégradation est filtrée pour ne s'entendre que dans cette bande.
+        }
+      </p>
+
+      <label scrapChoice>
+        <input
+          type="checkbox"
+          scrapSwitch
+          [checked]="ws.showBandBars()"
+          (change)="ws.showBandBars.set(checked($event))"
+        />
+        Afficher les limites de bande
+      </label>
+      <label scrapChoice>
+        <input
+          type="checkbox"
+          scrapSwitch
+          [checked]="ws.protectHeader()"
+          (change)="ws.protectHeader.set(checked($event))"
+        />
+        Protéger le header ({{ file.payloadStart }}&nbsp;o)
+      </label>
+    </details>
+
+    <details scrap-disclosure summary="Écoute" [open]="true">
+      <scrap-slider
+        label="Pré-roll"
+        showValue
+        unit="s"
+        [min]="0"
+        [max]="100"
+        [format]="tenths"
+        [(value)]="ws.preRollTenths"
+      />
+      <p class="note">La lecture se replace ce temps avant le premier octet détruit.</p>
+      <label scrapChoice>
+        <input
+          type="checkbox"
+          scrapSwitch
+          [checked]="ws.loopEnabled()"
+          (change)="ws.setLooping(checked($event))"
+        />
+        Boucler sur la zone détruite
+      </label>
+    </details>
+  }
+</div>
+
+@if (ws.history(); as history) {
+  <div class="actions">
+    <div class="actions__row">
+      <button
+        scrap-button
+        variant="ghost"
+        size="s"
+        [disabled]="!history.canUndo || ws.busy()"
+        (click)="ws.undo()"
+      >
+        Annuler
+      </button>
+      <button
+        scrap-button
+        variant="ghost"
+        size="s"
+        [disabled]="!history.canRedo || ws.busy()"
+        (click)="ws.redo()"
+      >
+        Rétablir
+      </button>
+      <button
+        scrap-button
+        variant="ghost"
+        size="s"
+        [disabled]="!history.canUndo || ws.busy()"
+        (click)="ws.resetAll()"
+      >
+        Original
+      </button>
+    </div>
+    <button scrap-button [disabled]="ws.busy()" (click)="ws.applyPass()">
+      <scrap-icon name="bolt" [size]="16" /> Détruire
+    </button>
+  </div>
+}

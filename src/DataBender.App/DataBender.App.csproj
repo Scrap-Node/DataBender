@@ -1,9 +1,9 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
 
   <ItemGroup>
-    <!-- DataBender.Core arrive de façon transitive via DataBender.UI :
-         App n'utilise aucun type du moteur directement. -->
-    <ProjectReference Include="..\DataBender.UI\DataBender.UI.csproj" />
+    <!-- L'API et le front vivent dans DataBender.Server, partagée avec
+         DataBender.Desktop : cette application ne fait que les servir. -->
+    <ProjectReference Include="..\DataBender.Server\DataBender.Server.csproj" />
   </ItemGroup>
 
   <PropertyGroup>

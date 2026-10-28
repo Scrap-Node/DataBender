@@ -1,0 +1,43 @@
+<scrap-shell>
+  <div scrapShellBrand class="brand">
+    <span class="mark" aria-hidden="true"><scrap-icon name="waveform" [size]="16" /></span>
+    DataBender
+  </div>
+
+  <header scrapShellHead class="head">
+    @if (ws.file(); as file) {
+      <div class="file">
+        <span>{{ file.fileName }}</span>
+        <small>{{ formatLabel() }}</small>
+      </div>
+    }
+    <span class="spacer"></span>
+    <scrap-theme-toggle />
+    <button
+      scrap-button
+      variant="secondary"
+      size="s"
+      [disabled]="!ws.file()"
+      (click)="ws.exportFile()"
+    >
+      <scrap-icon name="download" [size]="16" /> Exporter
+    </button>
+  </header>
+
+  <main scrapShellMain>
+    <db-stage />
+  </main>
+
+  <aside scrapShellAside aria-label="Réglages">
+    <db-inspector />
+  </aside>
+
+  <scrap-statusbar scrapShellStatus>
+    <span scrapStatusItem role="status">{{ ws.status() }}</span>
+    <span scrapStatusSpacer></span>
+    @if (ws.history(); as history) {
+      <span scrapStatusItem>{{ history.passes }} passe(s)</span>
+      <span scrapStatusItem>{{ changed() }} modifiés</span>
+    }
+  </scrap-statusbar>
+</scrap-shell>

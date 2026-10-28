@@ -1,0 +1,193 @@
+@if (ws.file()) {
+  <section class="viz" aria-label="Voies de lecture" (contextmenu)="onContextMenu($event)">
+    <div class="viewbar">
+      <div
+        class="overview"
+        title="Cliquer ou glisser pour déplacer la vue"
+        (pointerdown)="onOverviewDown($event)"
+        (pointermove)="onOverviewMove($event)"
+        (pointerup)="onOverviewUp()"
+        (pointercancel)="onOverviewUp()"
+      >
+        <canvas #overviewCanvas></canvas>
+        <div
+          class="ov-region"
+          [style.left.%]="overview().regionLeft"
+          [style.width.%]="overview().regionWidth"
+        ></div>
+        <div
+          class="ov-window"
+          [style.left.%]="overview().windowLeft"
+          [style.width.%]="overview().windowWidth"
+        ></div>
+        <div class="ov-head" [style.left.%]="player.position() * 100"></div>
+      </div>
+      <div class="zoomctl">
+        <span class="axis">{{ spanLabel() }} visibles, ×{{ magnification() }}</span>
+        <button
+          scrap-icon-button
+          size="s"
+          label="Dézoomer"
+          [disabled]="ws.target().isFull"
+          (click)="ws.zoomOut()"
+        >
+          <scrap-icon name="minus" [size]="16" />
+        </button>
+        <button scrap-icon-button size="s" label="Zoomer" (click)="ws.zoomIn()">
+          <scrap-icon name="plus" [size]="16" />
+        </button>
+        <button
+          scrap-button
+          variant="ghost"
+          size="s"
+          scrapTooltip="Cadrer sur la zone ciblée"
+          (click)="ws.zoomRegion()"
+        >
+          Zone
+        </button>
+        <button
+          scrap-button
+          variant="ghost"
+          size="s"
+          scrapTooltip="Voir tout le fichier"
+          [disabled]="ws.target().isFull"
+          (click)="ws.zoomAll()"
+        >
+          Tout
+        </button>
+      </div>
+    </div>
+
+    <div class="lanes">
+      <div class="lane" [class.active]="player.active() === 'orig'">
+        <div class="lane-head">
+          <button
+            scrap-icon-button
+            size="s"
+            class="cue"
+            label="Écouter l'original"
+            [pressed]="player.playing() === 'orig'"
+            (click)="toggle('orig')"
+          >
+            <scrap-icon [name]="player.playing() === 'orig' ? 'pause' : 'play'" [size]="16" />
+          </button>
+          <span class="tag">Original</span>
+          @if (player.active() === 'orig') {
+            <span class="live">Espace</span>
+          }
+        </div>
+        <div class="screen" (click)="onScreenClick($event)" (wheel)="onWheel($event)">
+          <canvas #origCanvas></canvas>
+          <div class="playhead" [hidden]="!head().visible" [style.left.%]="head().left"></div>
+        </div>
+      </div>
+
+      <div class="lane" [class.active]="player.active() === 'dest'">
+        <div class="lane-head">
+          <button
+            scrap-icon-button
+            size="s"
+            class="cue"
+            label="Écouter la version détruite"
+            [pressed]="player.playing() === 'dest'"
+            (click)="toggle('dest')"
+          >
+            <scrap-icon [name]="player.playing() === 'dest' ? 'pause' : 'play'" [size]="16" />
+          </button>
+          <span class="tag">Détruit</span>
+          @if (player.active() === 'dest') {
+            <span class="live">Espace</span>
+          }
+        </div>
+        <div class="screen" (click)="onScreenClick($event)" (wheel)="onWheel($event)">
+          <canvas #destCanvas></canvas>
+          <div class="playhead" [hidden]="!head().visible" [style.left.%]="head().left"></div>
+        </div>
+      </div>
+
+      <div class="lane spectro-lane">
+        <div class="lane-head">
+          <span class="tag">Spectre du détruit</span>
+          <span class="axis">{{ spectroAxis() }}</span>
+        </div>
+        <div class="screen" (click)="onScreenClick($event)" (wheel)="onWheel($event)">
+          <canvas #spectroCanvas></canvas>
+          <div class="playhead" [hidden]="!head().visible" [style.left.%]="head().left"></div>
+          @if (ws.showBandBars()) {
+            <div class="band" aria-hidden="true">
+              <div
+                class="band-fill"
+                [style.bottom.%]="band().lo"
+                [style.height.%]="band().hi - band().lo"
+              ></div>
+              <div class="band-bar" [style.bottom.%]="band().lo"></div>
+              <div class="band-bar" [style.bottom.%]="band().hi"></div>
+            </div>
+          }
+        </div>
+      </div>
+
+      <div #overlay class="region">
+        @if (loopZone(); as zone) {
+          <div class="loop-zone" [style.left.%]="zone.left" [style.width.%]="zone.width"></div>
+        }
+        <div class="shade shade--left" [style.width.%]="handles().shadeLeft"></div>
+        <div
+          class="shade shade--right"
+          [style.left.%]="handles().shadeRight"
+          [style.width.%]="100 - handles().shadeRight"
+        ></div>
+        <div
+          class="handle"
+          role="slider"
+          tabindex="0"
+          aria-label="Début de la zone ciblée"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          [attr.aria-valuenow]="(ws.regionLo() * 100).toFixed(1)"
+          [hidden]="!handles().loVisible"
+          [style.left.%]="handles().lo"
+          (pointerdown)="onHandleDown($event, 'start')"
+          (pointermove)="onHandleMove($event)"
+          (pointerup)="onHandleUp()"
+          (pointercancel)="onHandleUp()"
+          (keydown)="onHandleKey($event, 'start')"
+        ></div>
+        <div
+          class="handle"
+          role="slider"
+          tabindex="0"
+          aria-label="Fin de la zone ciblée"
+          aria-valuemin="0"
+          aria-valuemax="100"
+          [attr.aria-valuenow]="(ws.regionHi() * 100).toFixed(1)"
+          [hidden]="!handles().hiVisible"
+          [style.left.%]="handles().hi"
+          (pointerdown)="onHandleDown($event, 'end')"
+          (pointermove)="onHandleMove($event)"
+          (pointerup)="onHandleUp()"
+          (pointercancel)="onHandleUp()"
+          (keydown)="onHandleKey($event, 'end')"
+        ></div>
+      </div>
+    </div>
+
+    <div class="foot">
+      <span class="tag">Diff d'octets&nbsp;: {{ changedPct() }} du fichier</span>
+      <span class="keys">
+        <kbd scrap-kbd>Espace</kbd> lecture <kbd scrap-kbd>Clic droit</kbd> original ou détruit
+      </span>
+    </div>
+    <div class="diff-screen">
+      <canvas #diffCanvas></canvas>
+    </div>
+  </section>
+} @else {
+  <div class="blank">
+    <scrap-empty-state
+      icon="waveform"
+      title="Aucun fichier"
+      message="Charge un WAV dans Source. Choisis un opérateur et une densité, délimite la zone et la bande de fréquences, puis détruis : les deux voies du haut comparent l'original et le résultat, celle du bas montre où le spectre a changé."
+    />
+  </div>
+}

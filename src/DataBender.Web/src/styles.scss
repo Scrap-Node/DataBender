@@ -1,0 +1,12 @@
+@use '@scrapnode/scrap-ui/styles/index';
+
+html,
+body {
+  height: 100%;
+}
+
+// Pendant le glissé d'une poignée de zone, partout dans la page
+body.db-dragging {
+  cursor: ew-resize;
+  user-select: none;
+}

@@ -1,3 +1,4 @@
+using DataBender.Server;
 using Photino.NET;
 
 // ------------------------------------------------------------------
@@ -9,11 +10,11 @@ using Photino.NET;
 // compris sur une page vide sans aucune logique applicative (bug identique
 // et toujours ouvert dans dotnet/maui#28339). Il bloque le premier rendu.
 //
-// On contourne entièrement ce pont cassé : Kestrel + Blazor Server tournent
-// normalement dans CE process (exactement le même moteur que l'app web,
-// déjà testée), et Photino.NET "brut" (sans .Blazor) ouvre juste une
-// fenêtre native chargeant l'URL locale — comme un navigateur le ferait,
-// mais sans barre d'adresse, sans onglets, et sans jamais lancer Safari.
+// Kestrel tourne donc dans CE process et sert exactement ce que sert l'app
+// web : l'API et le front Angular de DataBender.Server. Photino.NET "brut"
+// (sans .Blazor) ouvre juste une fenêtre native chargeant l'URL locale —
+// comme un navigateur le ferait, mais sans barre d'adresse, sans onglets,
+// et sans jamais lancer Safari.
 // ------------------------------------------------------------------
 
 internal static class Program
@@ -47,15 +48,10 @@ internal static class Program
         builder.WebHost.UseUrls("http://127.0.0.1:0");
         builder.Logging.SetMinimumLevel(LogLevel.Warning);
 
-        builder.Services.AddRazorComponents()
-            .AddInteractiveServerComponents();
+        builder.AddDataBender();
 
         var app = builder.Build();
-
-        app.UseAntiforgery();
-        app.MapStaticAssets();
-        app.MapRazorComponents<DataBender.Desktop.App>()
-            .AddInteractiveServerRenderMode();
+        app.MapDataBender();
 
         // Démarrage synchrone volontaire (cf. règle 2 ci-dessus).
         app.Start();

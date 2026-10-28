@@ -18,11 +18,15 @@ APP_NAME="DataBender.app"
 TMP_APP=$(mktemp -d)/"$APP_NAME"
 mkdir -p "$TMP_APP/Contents/MacOS" "$TMP_APP/Contents/Resources"
 
+# Le bundle d'une publication précédente doit partir AVANT le find : "dotnet
+# publish" ne vide pas le dossier, et le find l'emportait sinon dans
+# Contents/MacOS du nouveau — un .app imbriqué de plus à chaque publication.
+rm -rf "${PUBLISH_DIR:?}/$APP_NAME"
+
 find "$PUBLISH_DIR" -mindepth 1 -maxdepth 1 -exec mv {} "$TMP_APP/Contents/MacOS/" \;
 
 cp "$PLIST_SRC" "$TMP_APP/Contents/Info.plist"
 
-rm -rf "${PUBLISH_DIR:?}/$APP_NAME"
 mv "$TMP_APP" "$PUBLISH_DIR/$APP_NAME"
 
 # lève le quarantine flag laissé par des builds précédents ; sans intérêt

@@ -1,0 +1,3 @@
+[submodule "DataGlitchCore"]
+	path = DataGlitchCore
+	url = git@github.com:comeChaslerie/DataGlitchCore.git

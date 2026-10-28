@@ -10,4 +10,12 @@
     <InternalsVisibleTo Include="DataBender.Core.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Cœur partagé avec DataMosher, consommé en sous-module git (voir
+         /DataGlitchCore à la racine du dépôt) plutôt qu'en paquet NuGet :
+         encore en co-développement actif, aucun cycle publier/consommer
+         souhaitable tant que ce cœur n'est pas stabilisé. -->
+    <ProjectReference Include="..\..\DataGlitchCore\src\DataGlitchCore.Core\DataGlitchCore.Core.csproj" />
+  </ItemGroup>
+
 </Project>

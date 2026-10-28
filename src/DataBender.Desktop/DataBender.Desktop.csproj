@@ -29,10 +29,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <!-- L'UI (Home.razor + assets) vit dans la bibliothèque partagée
-         DataBender.UI, consommée aussi par DataBender.App : aucune
-         duplication entre la version web et la version native. -->
-    <ProjectReference Include="..\DataBender.UI\DataBender.UI.csproj" />
+    <!-- L'API et le front Angular vivent dans DataBender.Server, servie
+         aussi par DataBender.App : aucune duplication entre la version web
+         et la version native. -->
+    <ProjectReference Include="..\DataBender.Server\DataBender.Server.csproj" />
   </ItemGroup>
 
   <!-- "dotnet publish" seul ne produit qu'un exécutable nu : macOS ne le
