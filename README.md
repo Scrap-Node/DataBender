@@ -157,10 +157,14 @@ définition des ressources statiques échouerait sur un fichier disparu.
 nu ; macOS ne le reconnaît pas comme une application sans la structure
 `Contents/{Info.plist,MacOS/}`. La cible MSBuild `BuildMacAppBundle`
 (`DataBender.Desktop.csproj`, déclenchée par `AfterTargets="Publish"` sur une
-publication `osx-*` self-contained) appelle `bundle-mac-app.sh`, qui construit
-le bundle dans un dossier temporaire puis le déplace en bloc dans le dossier de
-publication — le construire *directement* dans le dossier de publication ferait
-que le script se déplacerait lui-même dans lui-même. Le script est invoqué via
+publication `osx-*` self-contained) appelle `bundle-mac-app.sh`. Le script
+construit le bundle dans un dossier de travail placé dans le dossier de
+publication, que le déplacement ignore, puis l'y installe en bloc : le
+construire *directement* à sa place finale le ferait se déplacer dans lui-même.
+Ce dossier de travail n'est pas dans `$TMPDIR` : depuis `~/Documents`
+synchronisé par iCloud, macOS refuse d'y déplacer des dossiers (*« Resource
+deadlock avoided »*), et l'app sortait sans `wwwroot/`. Un déplacement qui
+échoue arrête désormais la publication. Le script est invoqué via
 `sh script.sh` et non en exécution directe (`./script.sh`) : macOS a tué en
 silence (`SIGKILL`) l'exécution directe d'un script tout juste créé, pendant le
 développement de cette cible — passer par l'interpréteur, déjà "de confiance",
