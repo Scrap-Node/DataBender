@@ -155,7 +155,7 @@ définition des ressources statiques échouerait sur un fichier disparu.
 
 **Assemblage du `.app`** — `dotnet publish` seul ne produit qu'un exécutable
 nu ; macOS ne le reconnaît pas comme une application sans la structure
-`Contents/{Info.plist,MacOS/}`. La cible MSBuild `BuildMacAppBundle`
+`Contents/{Info.plist,MacOS/,Resources/}`. La cible MSBuild `BuildMacAppBundle`
 (`DataBender.Desktop.csproj`, déclenchée par `AfterTargets="Publish"` sur une
 publication `osx-*` self-contained) appelle `bundle-mac-app.sh`. Le script
 construit le bundle dans un dossier de travail placé dans le dossier de
@@ -169,6 +169,10 @@ deadlock avoided »*), et l'app sortait sans `wwwroot/`. Un déplacement qui
 silence (`SIGKILL`) l'exécution directe d'un script tout juste créé, pendant le
 développement de cette cible — passer par l'interpréteur, déjà "de confiance",
 contourne le blocage.
+
+L'icône du Dock et du Finder est `src/DataBender.Desktop/AppIcon.icns` : le logo
+Scrap Node blanc sur une tuile cuivre. Le script la copie dans
+`Contents/Resources/`, et `Info.plist` la désigne (`CFBundleIconFile`).
 
 Le `.app` produit n'est **pas signé** (pas de compte Apple Developer) : au tout
 premier lancement, Gatekeeper affichera *« développeur non identifié »* — clic

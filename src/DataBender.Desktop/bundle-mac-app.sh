@@ -8,6 +8,7 @@ set -eu
 
 PUBLISH_DIR=$1   # ex: bin/Release/net9.0/osx-arm64/publish/
 PLIST_SRC=$2     # ex: src/DataBender.Desktop/Info.plist
+ICON_SRC=$3      # ex: src/DataBender.Desktop/AppIcon.icns
 
 PUBLISH_DIR=${PUBLISH_DIR%/}
 APP_NAME="DataBender.app"
@@ -36,6 +37,9 @@ find "$PUBLISH_DIR" -mindepth 1 -maxdepth 1 ! -name "$WORK_NAME" \
   -exec sh -c 'mv "$@" "$0"' "$TMP_APP/Contents/MacOS/" {} +
 
 cp "$PLIST_SRC" "$TMP_APP/Contents/Info.plist"
+# L'icône du Dock et du Finder : Info.plist la désigne (CFBundleIconFile),
+# macOS la cherche dans Contents/Resources.
+cp "$ICON_SRC" "$TMP_APP/Contents/Resources/AppIcon.icns"
 
 mv "$TMP_APP" "$PUBLISH_DIR/$APP_NAME"
 
