@@ -4,7 +4,7 @@
     {
       "name": "databender",
       "runtimeExecutable": "dotnet",
-      "runtimeArgs": ["run", "--project", "src/DataBender.App/DataBender.App.csproj", "--launch-profile", "http"],
+      "runtimeArgs": ["run", "--project", "src/DataBender.WebHost/DataBender.WebHost.csproj", "--launch-profile", "http"],
       "port": 5035
     }
   ]

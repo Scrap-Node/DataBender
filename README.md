@@ -16,7 +16,7 @@ commandes ci-dessous supposent d'être à la racine du dépôt.
 **En navigateur** :
 
 ```bash
-dotnet run --project src/DataBender.App --launch-profile http
+dotnet run --project src/DataBender.WebHost --launch-profile http
 ```
 
 Puis ouvrir <http://localhost:5035>.
@@ -25,7 +25,7 @@ Puis ouvrir <http://localhost:5035>.
 `ng serve` lui renvoie les appels `/api` :
 
 ```bash
-dotnet run --project src/DataBender.App --launch-profile http -p:SkipWebBuild=true
+dotnet run --project src/DataBender.WebHost --launch-profile http -p:SkipWebBuild=true
 cd src/DataBender.Web && npm start   # http://localhost:4200
 ```
 
@@ -100,7 +100,7 @@ Détruire à droite.
 | `src/DataBender.Core` | Moteur audio, sans aucune dépendance d'interface — testable seul |
 | `src/DataBender.Server` | L'API (`/api`) et le service du front, partagés par les deux hôtes ; compile `DataBender.Web` dans son `wwwroot` |
 | `src/DataBender.Web` | Le front, en Angular, sur `@scrapnode/scrap-ui` |
-| `src/DataBender.App` | Hôte web, ouvert dans un navigateur |
+| `src/DataBender.WebHost` | Hôte web, ouvert dans un navigateur |
 | `src/DataBender.Desktop` | Hôte natif : le même serveur, dans une fenêtre Photino au lieu d'un navigateur |
 | `tests/DataBender.Core.Tests` | Tests du moteur |
 | `tests/DataBender.Server.Tests` | Tests de l'API, sur un serveur en mémoire |

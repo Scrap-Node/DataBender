@@ -33,8 +33,8 @@
 
   <ItemGroup>
     <!-- L'API et le front Angular vivent dans DataBender.Server, servie
-         aussi par DataBender.App : aucune duplication entre la version web
-         et la version native. -->
+         aussi par DataBender.WebHost : aucune duplication entre la version
+         web et la version native. -->
     <ProjectReference Include="..\DataBender.Server\DataBender.Server.csproj" />
   </ItemGroup>
 
