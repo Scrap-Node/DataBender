@@ -2,6 +2,7 @@ import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/c
 import {
   ScrapButton,
   ScrapIcon,
+  ScrapKbd,
   ScrapShell,
   ScrapShellAside,
   ScrapShellBrand,
@@ -20,7 +21,7 @@ import { Inspector } from './inspector/inspector';
 import { Stage } from './stage/stage';
 
 /**
- * La coquille de DataBender : la marque et le fichier en haut, la scène au
+ * La coquille de DataBender : la marque et l'export en haut, la scène au
  * centre, l'inspecteur à droite, la barre d'état en bas.
  */
 @Component({
@@ -30,6 +31,7 @@ import { Stage } from './stage/stage';
     Inspector,
     ScrapButton,
     ScrapIcon,
+    ScrapKbd,
     ScrapShell,
     ScrapShellAside,
     ScrapShellBrand,
@@ -50,10 +52,6 @@ export class App {
   protected readonly ws = inject(Workspace);
   private readonly player = inject(Player);
 
-  protected readonly formatLabel = computed(() => {
-    const f = this.ws.file()?.format;
-    return f ? `${f.sampleRate}\u00a0Hz, ${f.channels}\u00a0ch, ${f.bitsPerSample}\u00a0bits` : '';
-  });
   protected readonly changed = computed(() => formatBytes(this.ws.history()?.totalChanged ?? 0));
 
   constructor() {

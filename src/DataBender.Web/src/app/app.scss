@@ -19,30 +19,6 @@ scrap-shell {
   color: var(--scrap-white);
 }
 
-.file {
-  display: flex;
-  align-items: baseline;
-  gap: var(--scrap-space-2);
-  min-width: 0;
-  padding-left: var(--scrap-space-3);
-  border-left: 1px solid var(--scrap-line);
-  color: var(--scrap-ink);
-  font-size: var(--scrap-fs-ui);
-  white-space: nowrap;
-  overflow: hidden;
-
-  span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-
-  small {
-    color: var(--scrap-ink-muted);
-    font-size: var(--scrap-fs-s);
-    font-variant-numeric: tabular-nums;
-  }
-}
-
 .spacer {
   flex: 1;
 }
@@ -58,4 +34,10 @@ aside {
 
 [scrapStatusItem] {
   font-variant-numeric: tabular-nums;
+}
+
+.keys {
+  display: flex;
+  align-items: center;
+  gap: var(--scrap-space-1);
 }

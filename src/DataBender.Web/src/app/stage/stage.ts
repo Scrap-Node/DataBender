@@ -13,12 +13,16 @@ import {
 } from '@angular/core';
 import {
   ScrapButton,
+  ScrapDocTab,
   ScrapEmptyState,
   ScrapIcon,
   ScrapIconButton,
-  ScrapKbd,
+  ScrapRuler,
+  ScrapSegment,
+  ScrapSegmented,
   ScrapTheme,
   ScrapTooltip,
+  ScrapTransport,
 } from '@scrapnode/scrap-ui';
 import type { ViewData } from '../core/api';
 import { MIN_HZ, SLIDER_MAX, formatHz } from '../core/frequency-scale';
@@ -31,16 +35,28 @@ const MAGNIFICATION = new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 
 const clamp01 = (v: number) => Math.min(1, Math.max(0, v));
 
 /**
- * La scène : la mini-carte et le zoom, les voies original et détruit, le
- * spectre du détruit avec la bande visée, la zone ciblée et ses poignées, le
- * diff d'octets. Tout est en fractions du signal ; l'affichage passe par la
+ * La scène : l'onglet du fichier, puis un cadre unique — mini-carte, règle,
+ * voies original et détruit, spectre du détruit avec la bande visée, diff
+ * d'octets, traversés par la zone ciblée et la tête de lecture — et le
+ * transport, qui porte l'écoute et le zoom. Tout est en fractions du signal ; l'affichage passe par la
  * fenêtre des rendus reçus (`shown`), pour que poignées et têtes de lecture
  * tombent sur les tracés.
  */
 @Component({
   selector: 'db-stage',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [ScrapButton, ScrapEmptyState, ScrapIcon, ScrapIconButton, ScrapKbd, ScrapTooltip],
+  imports: [
+    ScrapButton,
+    ScrapDocTab,
+    ScrapEmptyState,
+    ScrapIcon,
+    ScrapIconButton,
+    ScrapRuler,
+    ScrapSegment,
+    ScrapSegmented,
+    ScrapTooltip,
+    ScrapTransport,
+  ],
   templateUrl: './stage.html',
   styleUrl: './stage.scss',
 })
@@ -56,6 +72,7 @@ export class Stage {
   private readonly spectroCanvas = viewChild<ElementRef<HTMLCanvasElement>>('spectroCanvas');
   private readonly diffCanvas = viewChild<ElementRef<HTMLCanvasElement>>('diffCanvas');
   private readonly overlay = viewChild<ElementRef<HTMLElement>>('overlay');
+  private readonly transport = viewChild(ScrapTransport);
 
   /** Avance à chaque redimensionnement : les canvas se redessinent à la nouvelle taille. */
   private readonly size = signal(0);
@@ -76,6 +93,13 @@ export class Stage {
   protected readonly spectroAxis = computed(
     () => `${formatHz(MIN_HZ)} à ${formatHz(this.ws.nyquist())}, échelle log`,
   );
+  /** La règle gradue la fenêtre des rendus affichés, en secondes. */
+  protected readonly ruler = computed(() => {
+    const v = this.ws.shown();
+    const total = this.ws.totalSeconds();
+    return { start: v.start * total, end: v.end * total };
+  });
+  protected readonly time = computed(() => this.player.position() * this.ws.totalSeconds());
   protected readonly changedPct = computed(() => formatPercent(this.ws.history()?.changedPct ?? 0));
 
   // ---------- repères, en % de la largeur affichée ----------
@@ -309,8 +333,23 @@ export class Stage {
     if (f !== null) this.ws.recentre(f);
   }
 
-  protected toggle(track: Track): void {
-    void this.player.toggle(track);
+  // ---------- transport ----------
+
+  protected async togglePlayback(): Promise<void> {
+    await this.player.toggle(this.player.active());
+    // The transport flips its own state on click. When the track is unreadable the player stays
+    // stopped, the bound value never changes, and the transport would keep showing Pause.
+    this.transport()?.playing.set(this.player.playing() !== null);
+  }
+
+  /** Choisir l'autre piste, c'est basculer au même endroit, comme au clic droit. */
+  protected onTrackChange(track: Track): void {
+    if (track !== this.player.active()) void this.player.swap();
+  }
+
+  protected onSeek(seconds: number): void {
+    const total = this.ws.totalSeconds();
+    this.player.seek(total > 0 ? seconds / total : 0);
   }
 }
 

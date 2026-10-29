@@ -5,21 +5,9 @@
   </div>
 
   <header scrapShellHead class="head">
-    @if (ws.file(); as file) {
-      <div class="file">
-        <span>{{ file.fileName }}</span>
-        <small>{{ formatLabel() }}</small>
-      </div>
-    }
     <span class="spacer"></span>
     <scrap-theme-toggle />
-    <button
-      scrap-button
-      variant="secondary"
-      size="s"
-      [disabled]="!ws.file()"
-      (click)="ws.exportFile()"
-    >
+    <button scrap-button [disabled]="!ws.file()" (click)="ws.exportFile()">
       <scrap-icon name="download" [size]="16" /> Exporter
     </button>
   </header>
@@ -36,6 +24,9 @@
     <span scrapStatusItem role="status">{{ ws.status() }}</span>
     <span scrapStatusSpacer></span>
     @if (ws.history(); as history) {
+      <span scrapStatusItem class="keys">
+        <kbd scrap-kbd>Espace</kbd> lecture <kbd scrap-kbd>Clic droit</kbd> original ou détruit
+      </span>
       <span scrapStatusItem>{{ history.passes }} passe(s)</span>
       <span scrapStatusItem>{{ changed() }} modifiés</span>
     }
