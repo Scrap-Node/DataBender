@@ -62,8 +62,16 @@ cd src/DataBender.Web && npm test    # logique du front
 L'interface est construite avec **`@scrapnode/scrap-ui`**, la lib commune des
 projets Scrap Node : jetons, thèmes clair et sombre, coquille d'application et
 composants (curseurs, curseur double, listes, interrupteurs, zone de dépôt,
-encadrés, barre d'état). DataBender n'y ajoute que sa scène : les écrans de tracé
-et leurs repères.
+encadrés, barre d'état, panneau, onglet de document, règle temporelle,
+transport). DataBender n'y ajoute que sa scène : les écrans de tracé et leurs
+repères.
+
+L'écran suit la direction « Studio » de la lib (inspirée d'Adobe Spectrum 2) :
+l'onglet du fichier ouvert, avec une pastille cuivre dès qu'il diffère de
+l'original ; dessous, **un seul cadre de tracé** — mini-carte, règle, original,
+détruit, spectre, diff — dont toutes les voies partagent la colonne des tracés,
+donc la même échelle, avec leurs étiquettes dans une colonne à gauche ; et le
+transport, collé sous le cadre.
 
 Deux règles tiennent l'écran :
 
@@ -77,9 +85,10 @@ Les canvas lisent les couleurs des jetons de données de la lib
 (`--scrap-data-original`, `-altered`, `-diff-lo`/`-hi`, `-spectro-0` à `-2`) par
 `ScrapTheme.color()`, et se redessinent quand le thème change.
 
-L'inspecteur est une colonne de sections repliables (`details[scrap-disclosure]`)
-qui défile d'un seul tenant ; les actions (Annuler, Rétablir, Original, Détruire)
-restent en bas, toujours à portée.
+L'inspecteur est un `scrap-panel` : un titre, des sections repliables
+(`details[scrap-disclosure]`) qui défilent d'un seul tenant, et un pied qui reste
+en bas, toujours à portée — Annuler, Rétablir et Original en boutons-icônes,
+Détruire à droite.
 
 ## Architecture
 
@@ -293,8 +302,9 @@ Opérateurs disponibles :
 - **Diff octet** — fraction d'octets réellement modifiés par colonne. C'est une
   mesure exacte, pas une comparaison d'enveloppes (qui sature vite et sous-estime
   les gros changements).
-- **Lecture** — un bouton ▶ par courbe. Lancer une courbe met l'autre en pause :
-  on compare, on ne superpose pas.
+- **Lecture** — le transport, sous le cadre : retour au début, lecture, boucle,
+  minutage, et le choix de la piste écoutée (Original ou Détruit). Une seule joue
+  à la fois : on compare, on ne superpose pas.
 - **Tête de lecture** — partagée par les deux courbes, pour que l'A/B reparte
   toujours du même endroit. Un clic sur une courbe (ailleurs que sur les
   poignées) la repositionne.
@@ -306,7 +316,7 @@ Opérateurs disponibles :
   réellement touchée, et donc là que les repères horizontaux ont un sens.
 - **Repères de bande** (case à cocher) — deux barres horizontales sur le
   spectrogramme, aux limites de la bande visée ; le spectre hors bande est voilé.
-- **Boucle** (case à cocher) — rejoue en continu du pré-roll jusqu'à la fin de la
+- **Boucle** (bouton du transport) — rejoue en continu du pré-roll jusqu'à la fin de la
   destruction, matérialisée par la zone bleue en pointillés. La boucle est élargie
   si la destruction est trop courte pour être entendue, et bornée à la fin du
   fichier. Elle est surveillée à la fois par `requestAnimationFrame` et par
@@ -319,9 +329,10 @@ décoder l'audio : l'app le dit explicitement au lieu de rester muette.
 ### Zoom temporel
 
 La molette zoome **autour du point sous le curseur**, qui ne bouge pas pendant
-l'opération. `maj`+molette fait défiler, la mini-carte en haut situe la fenêtre dans
-le fichier et se glisse pour naviguer, et quatre boutons couvrent le reste : `–`,
-`+`, `Zone` (cadrer sur la sélection) et `Tout`.
+l'opération. `maj`+molette fait défiler, la mini-carte en haut du cadre situe la
+fenêtre dans le fichier et se glisse pour naviguer, la règle gradue la fenêtre
+visible, et quatre boutons, à droite du transport, couvrent le reste : `–`, `+`,
+`Zone` (cadrer sur la sélection) et `Tout`.
 
 Ce n'est pas un agrandissement d'image : **les enveloppes, le spectrogramme et la
 piste de diff sont recalculés sur la fenêtre visible**. Les mêmes 1600 colonnes
@@ -357,7 +368,7 @@ collés au bord, où ils indiqueraient une position fausse.
 Le clic droit garde la position et l'état de lecture : basculer en pleine lecture
 enchaîne sur l'autre version au même endroit du signal — c'est ce qui rend la
 différence audible immédiatement. La piste active est signalée par son étiquette
-en encre forte et le badge `Espace` ; l'autre est estompée.
+en encre forte et par le choix du transport ; l'autre est estompée.
 
 L'espace n'est pas capté quand le focus est dans un champ de saisie (seed), une
 liste ou l'entête d'une section repliable, pour ne pas gêner la frappe.

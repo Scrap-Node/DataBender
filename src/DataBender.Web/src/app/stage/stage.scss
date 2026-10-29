@@ -1,11 +1,14 @@
-// La scène : écrans de tracé sur fond creusé, encre pour les repères, cuivre
-// pour ce qui est détruit et pour la zone ciblée.
+// La scène : l'onglet du fichier, un cadre de tracé d'un seul tenant, le
+// transport dessous. Encre pour la lecture, cuivre pour ce qui est détruit et
+// pour la zone ciblée.
 
 :host {
+  --label-w: 72px;
   display: flex;
+  flex-direction: column;
   height: 100%;
   min-height: 0;
-  padding: var(--scrap-space-3);
+  padding: var(--scrap-space-2) var(--scrap-space-3) var(--scrap-space-3);
 }
 
 // Aucun fichier : un cadre en pointillé, et ce qu'il faut faire
@@ -17,38 +20,66 @@
   border-radius: var(--scrap-radius-l);
 }
 
-.viz {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: var(--scrap-space-2);
-  min-width: 0;
-}
-
-// ---------- barre de vue : mini-carte et zoom ----------
-
-.viewbar {
+scrap-doc-tab {
   flex: none;
-  display: flex;
-  align-items: center;
-  gap: var(--scrap-space-3);
+  align-self: flex-start;
 }
 
-.overview {
+// ---------- le cadre ----------
+
+// Les étiquettes à gauche, les tracés à droite : toutes les voies partagent la
+// même colonne, donc la même échelle horizontale.
+.frame {
   position: relative;
   flex: 1 1 auto;
-  height: 32px;
-  min-width: 0;
+  display: grid;
+  grid-template-columns: var(--label-w) minmax(0, 1fr);
+  grid-template-rows:
+    32px
+    auto
+    minmax(64px, 1fr)
+    minmax(64px, 1fr)
+    minmax(80px, 1.2fr)
+    48px;
+  min-height: 0;
   border: 1px solid var(--scrap-line);
-  border-radius: var(--scrap-radius-m);
+  border-radius: 0 var(--scrap-radius-m) 0 0;
   background: var(--scrap-sunken);
   overflow: hidden;
-  cursor: grab;
-  touch-action: none;
 }
 
-.overview:active {
-  cursor: grabbing;
+// Grain léger sur toute la surface de travail ; il ne bloque ni clic ni poignée
+.frame::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--scrap-grain-url);
+  opacity: var(--scrap-grain-opacity);
+  mix-blend-mode: overlay;
+  pointer-events: none;
+}
+
+.label {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--scrap-space-2);
+  border-right: 1px solid var(--scrap-line);
+  background: var(--scrap-surface);
+  color: var(--scrap-ink-faint);
+  font-size: var(--scrap-fs-xs);
+  font-weight: var(--scrap-weight-strong);
+}
+
+// La voie que jouent Espace et le transport
+.label.active {
+  color: var(--scrap-ink-strong);
+}
+
+// Un filet entre deux rangées, la première exceptée
+.label:not(:first-child),
+scrap-ruler,
+.screen {
+  border-top: 1px solid var(--scrap-line);
 }
 
 canvas {
@@ -57,6 +88,19 @@ canvas {
   display: block;
   width: 100%;
   height: 100%;
+}
+
+// ---------- mini-carte ----------
+
+.overview {
+  position: relative;
+  min-width: 0;
+  cursor: grab;
+  touch-action: none;
+}
+
+.overview:active {
+  cursor: grabbing;
 }
 
 .ov-region,
@@ -87,123 +131,32 @@ canvas {
   opacity: 0.8;
 }
 
-.zoomctl {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 2px;
-
-  .axis {
-    margin: 0 var(--scrap-space-2) 0 0;
-  }
-}
-
-// ---------- voies ----------
-
-.lanes {
-  position: relative;
-  flex: 1 1 auto;
-  display: flex;
-  flex-direction: column;
-  gap: var(--scrap-space-2);
-  min-height: 0;
-}
-
-.lane {
-  flex: 1 1 0;
-  display: flex;
-  flex-direction: column;
-  gap: var(--scrap-space-1);
-  min-height: 0;
-}
-
-.spectro-lane {
-  flex: 1.2 1 0;
-}
-
-// L'entête passe au-dessus du calque de zone : ses boutons restent cliquables
-.lane-head {
-  position: relative;
-  z-index: 1;
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: var(--scrap-space-2);
-  min-height: var(--scrap-control-s);
-  padding-left: 6px;
-}
-
-.tag {
-  color: var(--scrap-ink-muted);
-  font-size: var(--scrap-fs-s);
-  font-weight: var(--scrap-weight-strong);
-}
-
-.lane.active .tag {
-  color: var(--scrap-ink-strong);
-}
-
-.axis {
-  margin-left: auto;
-  color: var(--scrap-ink-faint);
-  font-size: var(--scrap-fs-xs);
-  font-variant-numeric: tabular-nums;
-}
-
-// La voie que joue Espace
-.live {
-  display: inline-flex;
-  align-items: center;
-  height: 18px;
-  padding: 0 7px;
-  border-radius: var(--scrap-radius-s);
-  background: var(--scrap-accent);
-  color: var(--scrap-accent-ink);
-  font-size: var(--scrap-fs-xs);
-  font-weight: var(--scrap-weight-strong);
-}
-
-// Bouton d'écoute : en cuivre sur la voie active, plein pendant la lecture
-.lane.active .cue {
-  color: var(--scrap-accent-text);
-}
-
-.lane.active .cue[aria-pressed='true'] {
-  background: var(--scrap-accent);
-  color: var(--scrap-accent-ink);
-}
-
 // ---------- écrans de tracé ----------
 
 .screen {
   position: relative;
-  flex: 1 1 auto;
-  min-height: 80px;
-  border: 1px solid var(--scrap-line);
-  border-radius: var(--scrap-radius-m);
-  background: var(--scrap-sunken);
-  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
   cursor: crosshair;
 }
 
-// Grain léger, au-dessus du tracé ; il ne bloque pas les poignées
-.screen::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: var(--scrap-grain-url);
-  opacity: var(--scrap-grain-opacity);
-  mix-blend-mode: overlay;
-  pointer-events: none;
+.screen--diff {
+  cursor: default;
 }
 
-.playhead {
+// Ce que montre l'écran, dans son coin : sans prendre de place aux tracés, et
+// au-dessus du voile de la zone ciblée pour rester lisible
+.caption {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  margin-left: -1px;
-  background: var(--scrap-data-playhead);
+  top: var(--scrap-space-1);
+  right: var(--scrap-space-1);
+  z-index: 3;
+  padding: 0 var(--scrap-space-1);
+  border-radius: var(--scrap-radius-s);
+  background: color-mix(in srgb, var(--scrap-surface) 80%, transparent);
+  color: var(--scrap-ink-muted);
+  font-size: var(--scrap-fs-xs);
+  font-variant-numeric: tabular-nums;
   pointer-events: none;
 }
 
@@ -232,14 +185,18 @@ canvas {
   border-top: 1px dashed var(--scrap-accent);
 }
 
-// ---------- zone ciblée et boucle ----------
+// ---------- zone ciblée, boucle et tête de lecture ----------
 
-// Calée sur la padding-box des écrans, où vivent canvas et têtes de lecture,
-// et non sur leur bordure d'un pixel : sinon une poignée posée à la fraction f
-// ne tomberait pas sur le même pixel que l'échantillon f.
+// Positionnée dans la zone de grille des trois voies (colonne des tracés,
+// d'Original à Spectre) : une poignée posée à la fraction f tombe sur le même
+// pixel que l'échantillon f. Absolue, elle ne dérange pas le placement des
+// autres cellules.
 .region {
   position: absolute;
-  inset: 0 1px;
+  inset: 0;
+  grid-column: 2;
+  grid-row: 3 / 6;
+  z-index: 2;
   pointer-events: none;
 }
 
@@ -252,6 +209,15 @@ canvas {
 
 .shade--left {
   left: 0;
+}
+
+.playhead {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--scrap-data-playhead);
 }
 
 .handle {
@@ -312,31 +278,26 @@ canvas {
   background: color-mix(in srgb, var(--scrap-data-loop) 16%, transparent);
 }
 
-// ---------- bandeau du bas ----------
+// ---------- transport ----------
 
-.foot {
+scrap-transport {
   flex: none;
-  display: flex;
-  align-items: center;
-  gap: var(--scrap-space-3);
-  min-height: var(--scrap-control-s);
-}
-
-.keys {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: var(--scrap-space-1) var(--scrap-space-2);
-  color: var(--scrap-ink-muted);
-  font-size: var(--scrap-fs-s);
-}
-
-.diff-screen {
-  position: relative;
-  flex: none;
-  height: 48px;
+  padding: 6px var(--scrap-space-2);
   border: 1px solid var(--scrap-line);
-  border-radius: var(--scrap-radius-m);
-  background: var(--scrap-sunken);
-  overflow: hidden;
+  border-top: 0;
+  border-radius: 0 0 var(--scrap-radius-m) var(--scrap-radius-m);
+  background: var(--scrap-surface);
+}
+
+.zoomctl {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.axis {
+  margin-right: var(--scrap-space-2);
+  color: var(--scrap-ink-faint);
+  font-size: var(--scrap-fs-xs);
+  font-variant-numeric: tabular-nums;
 }
