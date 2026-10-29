@@ -199,6 +199,11 @@ La cible `BuildMacAppBundle` est explicitement limitée aux RID `osx-*`, donc
 ignorée ici. `OutputType` passe à `WinExe` pour les RID `win-*`, sans quoi une
 fenêtre de console s'ouvre derrière l'application.
 
+L'icône Windows est `src/DataBender.Desktop/AppIcon.ico` : la tuile cuivre avec
+le logo Scrap Node blanc. Le `.exe` l'embarque (`ApplicationIcon`, y compris
+depuis un build macOS), et `Program.cs` la pose sur la fenêtre pour la barre de
+titre et la barre des tâches.
+
 **Contraintes de threading — la cause d'une fenêtre blanche.** Photino capture
 le thread courant à la construction de `PhotinoWindow` et y démarre la boucle
 de messages. WebView2, le moteur de rendu Windows, exige que ce thread soit
@@ -219,10 +224,11 @@ le bug ne se manifestait que sous Windows — d'où l'intérêt de ne pas dédui
 « ça marche sur Mac » de « ça marchera partout ».
 
 > Les binaires Windows sont **cross-compilés depuis macOS** et vérifiés au
-> niveau du paquetage (`.exe` présent, sous-système PE = GUI, DLL natives
-> `Photino.Native.dll` + `WebView2Loader.dll` incluses, assets identiques au
-> build macOS). Il n'y a pas de machine Windows dans l'environnement de
-> développement : la validation à l'exécution se fait côté utilisateur.
+> niveau du paquetage (`.exe` présent, sous-système PE = GUI, icône intégrée,
+> DLL natives `Photino.Native.dll` + `WebView2Loader.dll` incluses, assets
+> identiques au build macOS). Il n'y a pas de machine Windows dans
+> l'environnement de développement : la validation à l'exécution se fait côté
+> utilisateur.
 
 ### Le cœur
 
