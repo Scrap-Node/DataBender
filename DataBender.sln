@@ -7,7 +7,7 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "src", "src", "{827E0CD3-B72
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DataBender.Core", "src\DataBender.Core\DataBender.Core.csproj", "{A6E4AC99-D2A0-4B0B-8DB5-6A414166DC5D}"
 EndProject
-Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DataBender.App", "src\DataBender.App\DataBender.App.csproj", "{626D9ADE-D251-488F-B936-474B9847505B}"
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DataBender.WebHost", "src\DataBender.WebHost\DataBender.WebHost.csproj", "{626D9ADE-D251-488F-B936-474B9847505B}"
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "DataBender.Core.Tests", "tests\DataBender.Core.Tests\DataBender.Core.Tests.csproj", "{2FA7D62D-767A-4D37-914B-54B1E72FE78B}"
 EndProject

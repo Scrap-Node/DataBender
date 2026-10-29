@@ -7,9 +7,9 @@ using Microsoft.Extensions.DependencyInjection;
 namespace DataBender.Server;
 
 /// <summary>
-/// Ce que les deux hôtes partagent, l'application web (DataBender.App) comme la
-/// fenêtre native (DataBender.Desktop) : l'API sous <c>/api</c> et le front
-/// Angular à la racine.
+/// Ce que les deux hôtes partagent, l'application web (DataBender.WebHost)
+/// comme la fenêtre native (DataBender.Desktop) : l'API sous <c>/api</c> et le
+/// front Angular à la racine.
 /// </summary>
 public static class DataBenderServer
 {
