@@ -85,6 +85,9 @@ Les canvas lisent les couleurs des jetons de données de la lib
 (`--scrap-data-original`, `-altered`, `-diff-lo`/`-hi`, `-spectro-0` à `-2`) par
 `ScrapTheme.color()`, et se redessinent quand le thème change.
 
+L'app s'ouvre en thème clair, quel que soit le réglage du système. La bascule de
+l'en-tête passe en sombre, et ce choix est mémorisé.
+
 L'inspecteur est un `scrap-panel` : un titre, des sections repliables
 (`details[scrap-disclosure]`) qui défilent d'un seul tenant, et un pied qui reste
 en bas, toujours à portée — Annuler, Rétablir et Original en boutons-icônes,
