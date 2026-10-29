@@ -21,7 +21,9 @@
   </aside>
 
   <scrap-statusbar scrapShellStatus>
-    <span scrapStatusItem role="status">{{ ws.status() }}</span>
+    <span scrapStatusItem class="message" role="status" [title]="ws.status()">{{
+      ws.status()
+    }}</span>
     <span scrapStatusSpacer></span>
     @if (ws.history(); as history) {
       <span scrapStatusItem class="keys">

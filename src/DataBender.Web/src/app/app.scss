@@ -36,8 +36,25 @@ aside {
   font-variant-numeric: tabular-nums;
 }
 
+// Le message d'état se coupe plutôt que de pousser les compteurs hors de la
+// barre : le texte entier reste au survol et pour les lecteurs d'écran
+.message {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 20px;
+}
+
 .keys {
   display: flex;
   align-items: center;
   gap: var(--scrap-space-1);
+}
+
+// Quand la fenêtre se resserre, l'aide clavier part la première
+@media (max-width: 999px) {
+  .keys {
+    display: none;
+  }
 }

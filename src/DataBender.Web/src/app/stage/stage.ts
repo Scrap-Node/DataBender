@@ -72,7 +72,6 @@ export class Stage {
   private readonly spectroCanvas = viewChild<ElementRef<HTMLCanvasElement>>('spectroCanvas');
   private readonly diffCanvas = viewChild<ElementRef<HTMLCanvasElement>>('diffCanvas');
   private readonly overlay = viewChild<ElementRef<HTMLElement>>('overlay');
-  private readonly transport = viewChild(ScrapTransport);
 
   /** Avance à chaque redimensionnement : les canvas se redessinent à la nouvelle taille. */
   private readonly size = signal(0);
@@ -335,11 +334,8 @@ export class Stage {
 
   // ---------- transport ----------
 
-  protected async togglePlayback(): Promise<void> {
-    await this.player.toggle(this.player.active());
-    // The transport flips its own state on click. When the track is unreadable the player stays
-    // stopped, the bound value never changes, and the transport would keep showing Pause.
-    this.transport()?.playing.set(this.player.playing() !== null);
+  protected togglePlayback(): void {
+    void this.player.toggle(this.player.active());
   }
 
   /** Choisir l'autre piste, c'est basculer au même endroit, comme au clic droit. */
