@@ -196,6 +196,44 @@ public sealed class ApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Export_RawIsTheCurrentBuffer_RepairedRestoresTheHeader()
+    {
+        var wav = Wav(seconds: 1);
+        var file = await UploadAsync(wav);
+        await PassAsync(file.Id, density: 1.0, protectHeader: false);
+        var current = await _client.GetByteArrayAsync($"/api/files/{file.Id}/audio/current");
+        Assert.NotEqual(wav.AsSpan(0, 44).ToArray(), current.AsSpan(0, 44).ToArray());
+
+        var raw = await _client.GetAsync($"/api/files/{file.Id}/export?format=raw");
+        Assert.Equal("essai_databent_brut.wav", raw.Content.Headers.ContentDisposition?.FileName?.Trim('"'));
+        Assert.Equal(current, await raw.Content.ReadAsByteArrayAsync());
+
+        var repaired = await _client.GetByteArrayAsync($"/api/files/{file.Id}/export?format=repaired");
+        Assert.Equal(wav.AsSpan(0, 44).ToArray(), repaired.AsSpan(0, 44).ToArray());
+        Assert.Equal(current.AsSpan(44).ToArray(), repaired.AsSpan(44).ToArray());
+    }
+
+    [Fact]
+    public async Task Export_AnnouncesItsLength()
+    {
+        var wav = Wav(seconds: 1);
+        var file = await UploadAsync(wav);
+
+        var export = await _client.GetAsync($"/api/files/{file.Id}/export");
+
+        Assert.Equal(wav.Length, export.Content.Headers.ContentLength);
+    }
+
+    [Fact]
+    public async Task Export_RefusesAnUnknownFormat()
+    {
+        var file = await UploadAsync(Wav(seconds: 1));
+        var response = await _client.GetAsync($"/api/files/{file.Id}/export?format=mp3");
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("repaired, raw", await DetailAsync(response));
+    }
+
+    [Fact]
     public async Task Audio_RefusesAnUnknownTrack()
     {
         var file = await UploadAsync(Wav(seconds: 1));
@@ -248,11 +286,11 @@ public sealed class ApiTests : IAsyncLifetime
         return _client.SendAsync(request);
     }
 
-    private async Task<PassResult> PassAsync(string id, double density)
+    private async Task<PassResult> PassAsync(string id, double density, bool protectHeader = true)
     {
         var request = new PassRequest(
             DataGlitchCore.Core.DestructionOperator.Xor, density, BlockSize: 64, XorMask: 0xFF, FixedValue: 0xFF,
-            BitRotate: 1, MaxShiftBlocks: 8, Seed: 42, ProtectHeader: true, RegionStart: 0, RegionEnd: 1,
+            BitRotate: 1, MaxShiftBlocks: 8, Seed: 42, ProtectHeader: protectHeader, RegionStart: 0, RegionEnd: 1,
             BandLowHz: 20, BandHighHz: 4000, PreRollSeconds: 0.5);
         var response = await _client.PostAsJsonAsync($"/api/files/{id}/passes", request, Json);
         response.EnsureSuccessStatusCode();

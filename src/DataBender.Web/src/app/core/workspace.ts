@@ -2,6 +2,7 @@ import { Injectable, computed, inject, signal } from '@angular/core';
 import {
   ApiError,
   DataBenderApi,
+  type ExportKind,
   type FileInfo,
   type History,
   type Limits,
@@ -283,23 +284,16 @@ export class Workspace {
     this.player.setLoop(enabled ? this.loopWindow() : null);
   }
 
-  async exportFile(): Promise<void> {
+  /**
+   * Exporte l'état courant : le navigateur télécharge l'adresse d'export,
+   * sans Blob. Une erreur, rare (fichier oublié par le serveur), s'y montre
+   * comme un téléchargement échoué plutôt que dans la barre d'état.
+   */
+  exportFile(kind: ExportKind = 'repaired'): void {
     const file = this.file();
     if (!file) return;
-    try {
-      const { blob, name } = await this.api.exportFile(file.id);
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = name;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      URL.revokeObjectURL(url);
-      this.status.set(`Exporté : ${name}`);
-    } catch (e) {
-      this.status.set(message(e));
-    }
+    download(this.api.exportUrl(file.id, kind));
+    this.status.set('Export : le navigateur télécharge le fichier.');
   }
 
   // ---------- interne ----------
@@ -341,6 +335,16 @@ export class Workspace {
   private minSpan(): number {
     return this.file()?.minViewSpan ?? 1e-4;
   }
+}
+
+/** Fait télécharger une adresse au navigateur, sous le nom que donne le serveur. */
+function download(url: string): void {
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = '';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
 }
 
 function message(e: unknown): string {

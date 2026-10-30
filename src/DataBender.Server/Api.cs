@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Net.Http.Headers;
 
 namespace DataBender.Server;
 
@@ -285,26 +286,57 @@ internal static class DataBenderApi
         return Results.File(bytes, "audio/wav");
     }
 
-    private static async Task<IResult> ExportAsync(string id, SessionStore store, CancellationToken ct)
+    /// <summary>
+    /// L'export, écrit en flux dans la réponse : ni copie du buffer, ni Blob
+    /// côté front. Le navigateur le télécharge lui-même, sous le nom donné par
+    /// Content-Disposition. <c>format</c> : <c>repaired</c> (défaut) ou <c>raw</c>.
+    /// </summary>
+    private static async Task<IResult> ExportAsync(string id, string? format, HttpResponse response, SessionStore store, CancellationToken ct)
     {
         if (store.Get(id) is not { } s) return Gone();
+        if (!TryParseExport(format, out var kind)) return UnknownExport(format);
 
-        byte[] bytes;
         await s.Gate.WaitAsync(ct);
         try
         {
-            bytes = s.Buffer.SnapshotCurrent();
+            var disposition = new ContentDispositionHeaderValue("attachment");
+            disposition.SetHttpFileName(WavExport.FileName(s.Buffer.FileName, kind));
+            response.ContentType = "audio/wav";
+            response.ContentLength = WavExport.Length(s.Buffer, s.Wav, kind);
+            response.Headers.ContentDisposition = disposition.ToString();
+            response.Headers.CacheControl = "no-store";
+            await WavExport.WriteAsync(s.Buffer, s.Wav, kind, response.Body, ct);
+            return Results.Empty;
         }
         finally
         {
             s.Gate.Release();
         }
+    }
 
-        string name = Path.GetFileNameWithoutExtension(s.Buffer.FileName) + "_databent.wav";
-        return Results.File(bytes, "audio/wav", name);
+    private static bool TryParseExport(string? format, out WavExportKind kind)
+    {
+        switch (format)
+        {
+            case null or "" or "repaired":
+                kind = WavExportKind.Repaired;
+                return true;
+            case "raw":
+                kind = WavExportKind.Raw;
+                return true;
+            default:
+                kind = default;
+                return false;
+        }
     }
 
     // ---------- erreurs ----------
+
+    private static IResult UnknownExport(string? format) =>
+        Results.Problem(
+            detail: $"Format d'export inconnu : « {format} ». Formats possibles : repaired, raw.",
+            statusCode: StatusCodes.Status400BadRequest,
+            title: "Export refusé");
 
     private static IResult Refused(string detail) =>
         Results.Problem(detail: detail, statusCode: StatusCodes.Status400BadRequest, title: "Fichier refusé");

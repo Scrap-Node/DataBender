@@ -122,7 +122,15 @@ dessiner et écouter :
 | `POST /api/files/{id}/passes` | une passe de destruction ; renvoie l'historique, la boucle et la position de pré-roll |
 | `POST /api/files/{id}/undo`, `redo`, `reset` | le journal |
 | `GET /api/files/{id}/audio/original`, `current` | le WAV complet, pour l'écoute |
-| `GET /api/files/{id}/export` | l'état courant, nommé `…_databent.wav` |
+| `GET /api/files/{id}/export?format=` | l'export, écrit en flux : `repaired` (défaut, `…_databent.wav`) ou `raw` (`…_databent_brut.wav`) |
+
+**L'export** est réparé par défaut : lisible partout, avec tout le glitch des
+échantillons. Il reprend l'en-tête de l'original, recalcule les tailles `RIFF` et
+`data` (fausses dans un fichier tronqué au cap), et en flottant remplace NaN et
+infinis par 0 et borne à [-1, 1]. Avec l'en-tête protégé, en PCM entier et sans
+troncature, il est identique au brut. Le brut, les octets tels quels, reste
+proposé à côté du bouton Exporter. L'export s'écrit en flux, sans copie du buffer,
+et le navigateur le télécharge depuis son adresse, sans passer par un Blob.
 
 La zone ciblée, la bande et tous les réglages vivent dans le front et partent avec
 chaque passe. Le zoom aussi se décide dans le front (`ViewWindow` y a son

@@ -63,3 +63,10 @@ aside {
     display: none;
   }
 }
+
+// Exporter et son chevron, côte à côte
+.export {
+  display: flex;
+  align-items: center;
+  gap: var(--scrap-space-1);
+}
