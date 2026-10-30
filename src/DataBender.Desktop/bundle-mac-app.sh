@@ -47,4 +47,19 @@ mv "$TMP_APP" "$PUBLISH_DIR/$APP_NAME"
 # (et donc sans gravité) si aucun n'était présent
 xattr -cr "$PUBLISH_DIR/$APP_NAME" 2>/dev/null || true
 
+# Signature ad hoc du bundle entier. Le SDK ne signe que l'exécutable, comme un
+# binaire isolé : une fois dans le bundle, sa signature réclame des ressources
+# scellées qui n'existent pas (« code has no resources but signature indicates
+# they must be present »). Une fois téléchargée, l'app était alors « endommagée »
+# pour Gatekeeper, et seul le Terminal la débloquait. Signé ad hoc, le bundle est
+# cohérent : macOS le dit seulement non vérifié, et « Ouvrir quand même » (Réglages
+# Système → Confidentialité et sécurité) le débloque. Retoucher le bundle après
+# coup, Info.plist compris, casse le sceau : il faut alors le signer de nouveau.
+if command -v codesign >/dev/null 2>&1; then
+  codesign --force --deep --sign - "$PUBLISH_DIR/$APP_NAME"
+  codesign --verify --deep --strict "$PUBLISH_DIR/$APP_NAME"
+else
+  echo "Attention : codesign introuvable, le .app n'est pas signé. Téléchargé, macOS le dira endommagé." >&2
+fi
+
 echo "App assemblée : $PUBLISH_DIR/$APP_NAME"
