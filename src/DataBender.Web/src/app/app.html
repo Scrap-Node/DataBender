@@ -9,13 +9,17 @@
     <scrap-theme-toggle />
     <!-- Exporter donne le WAV réparé, lisible partout ; le chevron propose aussi le brut -->
     <div class="export" role="group" aria-label="Export">
-      <button scrap-button [disabled]="!ws.file()" (click)="ws.exportFile('repaired')">
+      <button
+        scrap-button
+        [disabled]="!ws.file() || ws.exporting()"
+        (click)="ws.exportFile('repaired')"
+      >
         <scrap-icon name="download" [size]="16" /> Exporter
       </button>
       <button
         scrap-icon-button
         label="Choisir l'export"
-        [disabled]="!ws.file()"
+        [disabled]="!ws.file() || ws.exporting()"
         [scrapMenuTrigger]="exportMenu"
       >
         <scrap-icon name="chevron-down" [size]="16" />

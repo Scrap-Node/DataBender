@@ -43,6 +43,9 @@ export class Workspace {
   readonly status = signal('Prêt.');
   readonly loading = signal(false);
   readonly busy = signal(false);
+  /** L'application native exporte par « Enregistrer sous » ; le web, par téléchargement. */
+  readonly saveDialog = signal(false);
+  readonly exporting = signal(false);
 
   // ---------- vue ----------
   /** Fenêtre demandée : le zoom et le défilement la font bouger aussitôt. */
@@ -96,6 +99,11 @@ export class Workspace {
   }
 
   async init(): Promise<void> {
+    // sans réponse, on reste sur le téléchargement, qui marche partout où il y a un navigateur
+    void this.api.host().then(
+      (host) => this.saveDialog.set(host.saveDialog),
+      () => undefined,
+    );
     try {
       const limits = await this.api.limits();
       this.limits.set(limits);
@@ -285,15 +293,29 @@ export class Workspace {
   }
 
   /**
-   * Exporte l'état courant : le navigateur télécharge l'adresse d'export,
-   * sans Blob. Une erreur, rare (fichier oublié par le serveur), s'y montre
-   * comme un téléchargement échoué plutôt que dans la barre d'état.
+   * Exporte l'état courant. Dans l'application native, un « Enregistrer
+   * sous » : le serveur écrit le fichier là où l'utilisateur l'a choisi. Dans
+   * un navigateur, le téléchargement de l'adresse d'export, sans Blob : une
+   * erreur, rare (fichier oublié par le serveur), s'y montre comme un
+   * téléchargement échoué plutôt que dans la barre d'état.
    */
-  exportFile(kind: ExportKind = 'repaired'): void {
+  async exportFile(kind: ExportKind = 'repaired'): Promise<void> {
     const file = this.file();
-    if (!file) return;
-    download(this.api.exportUrl(file.id, kind));
-    this.status.set('Export : le navigateur télécharge le fichier.');
+    if (!file || this.exporting()) return;
+    if (!this.saveDialog()) {
+      download(this.api.exportUrl(file.id, kind));
+      this.status.set('Export : le navigateur télécharge le fichier.');
+      return;
+    }
+    this.exporting.set(true);
+    try {
+      const saved = await this.api.saveAs(file.id, kind);
+      this.status.set(saved.saved ? `Exporté : ${saved.path}` : 'Export annulé.');
+    } catch (e) {
+      this.status.set(message(e));
+    } finally {
+      this.exporting.set(false);
+    }
   }
 
   // ---------- interne ----------

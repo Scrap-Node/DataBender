@@ -234,6 +234,22 @@ public sealed class ApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Host_HasNoSaveDialogOnTheWeb()
+    {
+        var host = await _client.GetFromJsonAsync<HostDto>("/api/host", Json);
+        Assert.False(host!.SaveDialog);
+    }
+
+    [Fact]
+    public async Task SaveAs_IsUnavailableOnTheWeb()
+    {
+        var file = await UploadAsync(Wav(seconds: 1));
+        var response = await _client.PostAsync($"/api/files/{file.Id}/export/save", null);
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Contains("application", await DetailAsync(response));
+    }
+
+    [Fact]
     public async Task Audio_RefusesAnUnknownTrack()
     {
         var file = await UploadAsync(Wav(seconds: 1));
@@ -243,7 +259,7 @@ public sealed class ApiTests : IAsyncLifetime
     // ---------- outils ----------
 
     /// <summary>WAV PCM 16 bits mono à 8 kHz : une sinusoïde à 440 Hz.</summary>
-    private static byte[] Wav(double seconds)
+    internal static byte[] Wav(double seconds)
     {
         int samples = (int)(8000 * seconds);
         int dataLength = samples * 2;
