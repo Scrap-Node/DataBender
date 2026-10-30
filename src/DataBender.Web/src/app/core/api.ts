@@ -91,6 +91,24 @@ export interface StepResult {
   history: History;
 }
 
+/**
+ * Ce que produit l'export : `repaired`, lisible partout (en-tête de
+ * l'original, tailles justes, flottants bornés), ou `raw`, les octets tels quels.
+ */
+export type ExportKind = 'repaired' | 'raw';
+
+/** Ce que sait faire l'hôte : l'application native a un « Enregistrer sous ». */
+export interface HostInfo {
+  saveDialog: boolean;
+}
+
+/** Résultat d'un « Enregistrer sous » : ni nom ni chemin si l'utilisateur a annulé. */
+export interface Saved {
+  saved: boolean;
+  fileName: string | null;
+  path: string | null;
+}
+
 /** Erreur rendue par l'API, avec son message en clair. */
 export class ApiError extends Error {}
 
@@ -143,14 +161,22 @@ export class DataBenderApi {
     return (await this.request(`/api/files/${id}/audio/${kind}`)).blob();
   }
 
-  /** L'état courant, sous le nom proposé par le serveur. */
-  async exportFile(id: string): Promise<{ blob: Blob; name: string }> {
-    const response = await this.request(`/api/files/${id}/export`);
-    const disposition = response.headers.get('Content-Disposition') ?? '';
-    const encoded = /filename\*=UTF-8''([^;]+)/i.exec(disposition)?.[1];
-    const plain = /filename="?([^";]+)"?/i.exec(disposition)?.[1];
-    const name = encoded ? decodeURIComponent(encoded) : (plain ?? 'databent.wav');
-    return { blob: await response.blob(), name };
+  host(): Promise<HostInfo> {
+    return this.json('/api/host');
+  }
+
+  /**
+   * L'adresse de l'export, à télécharger par le navigateur lui-même : le
+   * serveur l'écrit en flux et le nomme (Content-Disposition), sans passer
+   * par un Blob en mémoire.
+   */
+  exportUrl(id: string, kind: ExportKind): string {
+    return `/api/files/${id}/export?format=${kind}`;
+  }
+
+  /** « Enregistrer sous », dans l'application native : le serveur ouvre le dialogue et écrit le fichier. */
+  saveAs(id: string, kind: ExportKind): Promise<Saved> {
+    return this.json(`/api/files/${id}/export/save?format=${kind}`, { method: 'POST' });
   }
 
   async remove(id: string): Promise<void> {

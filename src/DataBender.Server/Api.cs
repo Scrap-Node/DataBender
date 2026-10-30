@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Net.Http.Headers;
 
 namespace DataBender.Server;
 
@@ -37,6 +38,7 @@ internal static class DataBenderApi
         var api = app.MapGroup("/api");
 
         api.MapGet("/limits", () => new LimitsDto(DefaultMaxMb, MaxMbCeiling));
+        api.MapGet("/host", ([FromServices] ISaveFileDialog? dialog) => new HostDto(dialog is not null));
 
         // Un WAV peut peser jusqu'au cap, bien au-delà des 30 Mo de Kestrel par défaut
         api.MapPost("/files", LoadAsync).WithMetadata(new DisableRequestSizeLimitAttribute());
@@ -49,6 +51,7 @@ internal static class DataBenderApi
         file.MapPost("/reset", (string id, SessionStore store, CancellationToken ct) => StepAsync(id, store, ct, Reset));
         file.MapGet("/audio/{kind}", AudioAsync);
         file.MapGet("/export", ExportAsync);
+        file.MapPost("/export/save", SaveAsync);
         file.MapDelete("", (string id, SessionStore store) => store.Remove(id) ? Results.NoContent() : Gone());
     }
 
@@ -285,26 +288,102 @@ internal static class DataBenderApi
         return Results.File(bytes, "audio/wav");
     }
 
-    private static async Task<IResult> ExportAsync(string id, SessionStore store, CancellationToken ct)
+    private static readonly SaveFileType WavType = new("Audio WAV", ".wav");
+
+    /// <summary>
+    /// L'export, écrit en flux dans la réponse : ni copie du buffer, ni Blob
+    /// côté front. Le navigateur le télécharge lui-même, sous le nom donné par
+    /// Content-Disposition. <c>format</c> : <c>repaired</c> (défaut) ou <c>raw</c>.
+    /// </summary>
+    private static async Task<IResult> ExportAsync(string id, string? format, HttpResponse response, SessionStore store, CancellationToken ct)
     {
         if (store.Get(id) is not { } s) return Gone();
+        if (!TryParseExport(format, out var kind)) return UnknownExport(format);
 
-        byte[] bytes;
         await s.Gate.WaitAsync(ct);
         try
         {
-            bytes = s.Buffer.SnapshotCurrent();
+            var disposition = new ContentDispositionHeaderValue("attachment");
+            disposition.SetHttpFileName(WavExport.FileName(s.Buffer.FileName, kind));
+            response.ContentType = "audio/wav";
+            response.ContentLength = WavExport.Length(s.Buffer, s.Wav, kind);
+            response.Headers.ContentDisposition = disposition.ToString();
+            response.Headers.CacheControl = "no-store";
+            await WavExport.WriteAsync(s.Buffer, s.Wav, kind, response.Body, ct);
+            return Results.Empty;
+        }
+        finally
+        {
+            s.Gate.Release();
+        }
+    }
+
+    /// <summary>
+    /// « Enregistrer sous », dans l'application native : le serveur demande où
+    /// enregistrer, puis écrit lui-même le fichier, tout ou rien. Le dialogue
+    /// s'ouvre avant de prendre le verrou : le fichier ne reste pas bloqué
+    /// pendant que l'utilisateur choisit.
+    /// </summary>
+    private static async Task<IResult> SaveAsync(
+        string id, string? format, SessionStore store, [FromServices] ISaveFileDialog? dialog, CancellationToken ct)
+    {
+        if (dialog is null) return NoSaveDialog();
+        if (store.Get(id) is not { } s) return Gone();
+        if (!TryParseExport(format, out var kind)) return UnknownExport(format);
+
+        string? chosen = await dialog.AskAsync(WavExport.FileName(s.Buffer.FileName, kind), WavType, ct);
+        if (chosen is null) return Results.Ok(new SavedDto(false, null, null));
+        string path = WavType.Complete(chosen);
+
+        await s.Gate.WaitAsync(ct);
+        try
+        {
+            await ExportFile.WriteAsync(path, (stream, c) => WavExport.WriteAsync(s.Buffer, s.Wav, kind, stream, c), ct);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Results.Problem(
+                detail: $"Enregistrement impossible : {ex.Message}",
+                statusCode: StatusCodes.Status500InternalServerError,
+                title: "Export impossible");
         }
         finally
         {
             s.Gate.Release();
         }
 
-        string name = Path.GetFileNameWithoutExtension(s.Buffer.FileName) + "_databent.wav";
-        return Results.File(bytes, "audio/wav", name);
+        return Results.Ok(new SavedDto(true, Path.GetFileName(path), path));
+    }
+
+    private static bool TryParseExport(string? format, out WavExportKind kind)
+    {
+        switch (format)
+        {
+            case null or "" or "repaired":
+                kind = WavExportKind.Repaired;
+                return true;
+            case "raw":
+                kind = WavExportKind.Raw;
+                return true;
+            default:
+                kind = default;
+                return false;
+        }
     }
 
     // ---------- erreurs ----------
+
+    private static IResult UnknownExport(string? format) =>
+        Results.Problem(
+            detail: $"Format d'export inconnu : « {format} ». Formats possibles : repaired, raw.",
+            statusCode: StatusCodes.Status400BadRequest,
+            title: "Export refusé");
+
+    private static IResult NoSaveDialog() =>
+        Results.Problem(
+            detail: "« Enregistrer sous » n'existe que dans l'application : la version web télécharge l'export.",
+            statusCode: StatusCodes.Status404NotFound,
+            title: "Indisponible");
 
     private static IResult Refused(string detail) =>
         Results.Problem(detail: detail, statusCode: StatusCodes.Status400BadRequest, title: "Fichier refusé");

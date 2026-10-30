@@ -7,9 +7,30 @@
   <header scrapShellHead class="head">
     <span class="spacer"></span>
     <scrap-theme-toggle />
-    <button scrap-button [disabled]="!ws.file()" (click)="ws.exportFile()">
-      <scrap-icon name="download" [size]="16" /> Exporter
-    </button>
+    <!-- Exporter donne le WAV réparé, lisible partout ; le chevron propose aussi le brut -->
+    <div class="export" role="group" aria-label="Export">
+      <button
+        scrap-button
+        [disabled]="!ws.file() || ws.exporting()"
+        (click)="ws.exportFile('repaired')"
+      >
+        <scrap-icon name="download" [size]="16" /> Exporter
+      </button>
+      <button
+        scrap-icon-button
+        label="Choisir l'export"
+        [disabled]="!ws.file() || ws.exporting()"
+        [scrapMenuTrigger]="exportMenu"
+      >
+        <scrap-icon name="chevron-down" [size]="16" />
+      </button>
+    </div>
+    <scrap-menu #exportMenu label="Export">
+      <button scrap-menu-item (click)="ws.exportFile('repaired')">
+        WAV réparé, lisible partout
+      </button>
+      <button scrap-menu-item (click)="ws.exportFile('raw')">WAV brut, octets tels quels</button>
+    </scrap-menu>
   </header>
 
   <main scrapShellMain>

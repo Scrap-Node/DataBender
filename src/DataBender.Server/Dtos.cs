@@ -69,3 +69,9 @@ public sealed record PassResult(
 
 /// <summary>Annuler, rétablir, revenir à l'original.</summary>
 public sealed record StepResult(bool Changed, string? Label, HistoryDto History);
+
+/// <summary>Ce que sait faire l'hôte : l'application native a un « Enregistrer sous ».</summary>
+public sealed record HostDto(bool SaveDialog);
+
+/// <summary>Résultat d'un « Enregistrer sous » : ni nom ni chemin si l'utilisateur a annulé.</summary>
+public sealed record SavedDto(bool Saved, string? FileName, string? Path);
