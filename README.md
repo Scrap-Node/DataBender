@@ -44,11 +44,12 @@ open src/DataBender.Desktop/bin/Release/net9.0/osx-arm64/publish/DataBender.app
 aussi le `.app` automatiquement (cible MSBuild `BuildMacAppBundle`, voir la
 section *App macOS* plus bas) — pas d'étape manuelle.
 
-> **Premier lancement** : macOS affichera probablement *« développeur non
-> identifié »*, l'app n'étant pas signée par un compte Apple Developer.
-> Clic droit → *Ouvrir* (une seule fois), ou *Réglages Système → Confidentialité
-> et sécurité → Ouvrir quand même*. C'est le comportement normal de Gatekeeper
-> pour n'importe quelle app compilée localement, pas un bug de DataBender.
+> **Premier lancement** : compilé sur place, le `.app` s'ouvre directement. Seule
+> une copie téléchargée (une release GitHub) passe par Gatekeeper : l'app est
+> signée ad hoc, mais pas notarisée (pas de compte Apple Developer). macOS affiche
+> alors *« Élément « DataBender » non ouvert »* : *Terminé*, puis *Réglages
+> Système → Confidentialité et sécurité → Ouvrir quand même*, une seule fois.
+> Depuis macOS 15, clic droit → *Ouvrir* ne suffit plus.
 
 ## Tests
 
@@ -189,10 +190,14 @@ L'icône du Dock et du Finder est `src/DataBender.Desktop/AppIcon.icns` : le log
 Scrap Node blanc sur une tuile cuivre. Le script la copie dans
 `Contents/Resources/`, et `Info.plist` la désigne (`CFBundleIconFile`).
 
-Le `.app` produit n'est **pas signé** (pas de compte Apple Developer) : au tout
-premier lancement, Gatekeeper affichera *« développeur non identifié »* — clic
-droit → *Ouvrir* une fois, ou *Réglages Système → Confidentialité et sécurité*.
-Comportement normal pour n'importe quelle app compilée localement.
+Le script **signe le `.app` ad hoc** (`codesign --sign -`), sans compte Apple
+Developer ni notarisation. Le SDK ne signe que l'exécutable, comme un binaire
+isolé : dans le bundle, cette signature réclame des ressources scellées
+absentes, et une copie téléchargée était déclarée *« endommagée »* par
+Gatekeeper, débloquable seulement au Terminal. Signée en entier, elle est
+seulement *« non ouverte »*, et *Ouvrir quand même* la débloque (voir plus haut).
+Retoucher le bundle après la publication, `Info.plist` compris, casse le sceau :
+il faut le signer de nouveau (`codesign --force --deep --sign - DataBender.app`).
 
 ### App Windows
 
