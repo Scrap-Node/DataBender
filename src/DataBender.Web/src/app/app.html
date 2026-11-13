@@ -6,6 +6,9 @@
 
   <header scrapShellHead class="head">
     <span class="spacer"></span>
+    <button scrap-icon-button label="À propos de DataBender" (click)="aboutOpen.set(true)">
+      <scrap-icon name="info" [size]="16" />
+    </button>
     <scrap-theme-toggle />
     <!-- Exporter donne le WAV réparé, lisible partout ; le chevron propose aussi le brut -->
     <div class="export" role="group" aria-label="Export">
@@ -55,3 +58,5 @@
     }
   </scrap-statusbar>
 </scrap-shell>
+
+<db-about [(open)]="aboutOpen" />

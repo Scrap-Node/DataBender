@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import {
   ScrapButton,
   ScrapIcon,
@@ -18,6 +18,7 @@ import {
   ScrapStatusbar,
   ScrapThemeToggle,
 } from '@scrapnode/scrap-ui';
+import { About } from './about/about';
 import { formatBytes } from './core/format';
 import { Player } from './core/player';
 import { Workspace } from './core/workspace';
@@ -32,6 +33,7 @@ import { Stage } from './stage/stage';
   selector: 'db-root',
   changeDetection: ChangeDetectionStrategy.OnPush,
   imports: [
+    About,
     Inspector,
     ScrapButton,
     ScrapIcon,
@@ -59,6 +61,9 @@ import { Stage } from './stage/stage';
 export class App {
   protected readonly ws = inject(Workspace);
   private readonly player = inject(Player);
+
+  /** À propos : la licence et les composants tiers, ouvert par le bouton (i) de l'en-tête. */
+  protected readonly aboutOpen = signal(false);
 
   protected readonly changed = computed(() => formatBytes(this.ws.history()?.totalChanged ?? 0));
 
