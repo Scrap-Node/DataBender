@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="DataBender.Server.Tests" />
+    <InternalsVisibleTo Include="DataBender.Bench" />
   </ItemGroup>
 
   <!-- Sources du front : le build ne relance ng build que si l'une d'elles a
