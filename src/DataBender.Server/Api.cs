@@ -68,6 +68,10 @@ internal static class DataBenderApi
         long? size = long.TryParse(request.Headers["X-File-Size"], out long declared) ? declared : request.ContentLength;
         int mb = Math.Clamp(maxMb ?? DefaultMaxMb, 1, MaxMbCeiling);
 
+        // la place se fait avant de lire le corps, pas après : le nouveau fichier
+        // ne vient pas s'ajouter en mémoire aux trois qui y sont déjà
+        store.MakeRoom();
+
         FileBuffer buffer;
         try
         {

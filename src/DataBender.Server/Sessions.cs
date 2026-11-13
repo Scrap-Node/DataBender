@@ -47,12 +47,40 @@ public sealed class SessionStore(TimeProvider time)
 
     public int Count => _sessions.Count;
 
+    /// <summary>
+    /// Fait de la place pour un fichier de plus, AVANT de le charger : si le
+    /// store est plein, le moins récemment utilisé part tout de suite, et la
+    /// mémoire qu'il tenait est rendue au système avant la nouvelle
+    /// allocation. Sans ça, l'éviction n'avait lieu qu'à l'ajout, une fois le
+    /// nouveau fichier en mémoire à côté des trois autres.
+    /// </summary>
+    /// <returns>Le nombre de fichiers oubliés.</returns>
+    public int MakeRoom()
+    {
+        int removed = 0;
+        lock (_evict)
+        {
+            while (_sessions.Count >= MaxSessions)
+            {
+                var oldest = _sessions.Values.MinBy(s => s.LastUse);
+                if (oldest is null || !_sessions.TryRemove(oldest.Id, out _)) break;
+                removed++;
+            }
+        }
+        // Un buffer, c'est deux tableaux de la taille du fichier, sur le tas des
+        // gros objets : sans collecte complète, ils restent alloués pendant que
+        // le suivant se charge. Une fois par chargement, au plus.
+        if (removed > 0) GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true);
+        return removed;
+    }
+
     public Session Add(FileBuffer buffer, WavHeader header, int maxMb)
     {
         var session = new Session(buffer, header, maxMb) { LastUse = time.GetTimestamp() };
         lock (_evict)
         {
-            // Plein : le moins récemment utilisé laisse sa place
+            // Plein malgré MakeRoom (deux chargements en même temps) : le moins
+            // récemment utilisé laisse sa place
             while (_sessions.Count >= MaxSessions)
             {
                 var oldest = _sessions.Values.MinBy(s => s.LastUse);
