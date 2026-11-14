@@ -101,7 +101,7 @@ public class RegressionTests
         var data = Pcm16(Sine(rate, rate, 440, 0.5));
         var wav = RawWav(FmtBody(TagPcm, 1, rate, 16), data, chunkAfterData: Chunk("id3 ", data.Length, 0x55));
         var buf = FileBuffer.FromBytes("t.wav", wav);
-        var header = MediaProbe.Probe(buf.Original);
+        var header = MediaProbe.Probe(buf.OriginalView);
         var w = header.Wav!;
 
         var opts = new DestructionOptions { Operator = DestructionOperator.Xor, Density = 1, BlockSize = 64, Seed = 1, ProtectHeader = true };
@@ -120,7 +120,7 @@ public class RegressionTests
         var data = Pcm16(Sine(rate, rate, 440, 0.5));
         var wav = RawWav(FmtBody(TagPcm, 1, rate, 16), data, chunkAfterData: Chunk("LIST", 4000, 0x55));
         var buf = FileBuffer.FromBytes("t.wav", wav);
-        var header = MediaProbe.Probe(buf.Original);
+        var header = MediaProbe.Probe(buf.OriginalView);
         var w = header.Wav!;
 
         // zone = tout le FICHIER, au cas où un appelant passerait des fractions brutes
@@ -141,7 +141,7 @@ public class RegressionTests
         // case décochée : comportement documenté conservé, en-tête destructible
         var data = Pcm16(Sine(8000, 800, 440, 0.5));
         var buf = FileBuffer.FromBytes("t.wav", RawWav(FmtBody(TagPcm, 1, 8000, 16), data));
-        var header = MediaProbe.Probe(buf.Original);
+        var header = MediaProbe.Probe(buf.OriginalView);
 
         var opts = new DestructionOptions { Operator = DestructionOperator.Fixed, FixedValue = 0xAB, Density = 1, BlockSize = 16, Seed = 1, ProtectHeader = false };
         (opts.RegionStart, opts.RegionEnd) = header.ToFileRegion(0, 1, buf.Length, opts.ProtectHeader);
@@ -163,7 +163,7 @@ public class RegressionTests
         var x = Sine(rate, rate * 2, 440, 0.5);
         var wav = RawWav(FmtBody(TagPcm, 1, rate, 16), Pcm16(x));
         var buf = FileBuffer.FromBytes("t.wav", wav);
-        var header = MediaProbe.Probe(buf.Original);
+        var header = MediaProbe.Probe(buf.OriginalView);
         var w = header.Wav!;
 
         int block = 256, at = w.DataOffset + w.DataLength / 2;
@@ -178,11 +178,13 @@ public class RegressionTests
         int n = 1 << 17;
         var re = new float[n];
         var im = new float[n];
+        var current = buf.CurrentView.ReadAll();
+        var original = buf.OriginalView.ReadAll();
         for (int i = 0; i < x.Length; i++)
         {
             int off = w.DataOffset + 2 * i;
-            re[i] = (BinaryPrimitives.ReadInt16LittleEndian(buf.Current.Slice(off, 2))
-                   - BinaryPrimitives.ReadInt16LittleEndian(buf.Original.Slice(off, 2))) / 32768f;
+            re[i] = (BinaryPrimitives.ReadInt16LittleEndian(current.AsSpan(off, 2))
+                   - BinaryPrimitives.ReadInt16LittleEndian(original.AsSpan(off, 2))) / 32768f;
         }
         Fft.Transform(re, im, inverse: false);
         double inBand = 0, outBand = 0, binHz = (double)rate / n;
@@ -205,7 +207,7 @@ public class RegressionTests
         const int rate = 44100;
         var wav = RawWav(FmtBody(TagPcm, 1, rate, 16), Pcm16(Sine(rate, rate * 4, 440, 0.9)));
         var buf = FileBuffer.FromBytes("t.wav", wav);
-        var header = MediaProbe.Probe(buf.Original);
+        var header = MediaProbe.Probe(buf.OriginalView);
         var w = header.Wav!;
 
         var opts = new DestructionOptions { Operator = DestructionOperator.Zero, Density = 0.004, BlockSize = 128, Seed = 7, RegionStart = 0.1, RegionEnd = 0.9 };
@@ -217,9 +219,11 @@ public class RegressionTests
         // la dégradation filtrée s'étale au plus d'une fenêtre FFT autour de chaque bloc
         int reach = BandFilter.FftSize * 2;
         int far = 0;
+        var before = buf.OriginalView.ReadAll();
+        var after = buf.CurrentView.ReadAll();
         for (int off = w.DataOffset; off + 2 <= w.DataOffset + w.DataLength; off += 2)
         {
-            if (buf.Original.Slice(off, 2).SequenceEqual(buf.Current.Slice(off, 2))) continue;
+            if (before.AsSpan(off, 2).SequenceEqual(after.AsSpan(off, 2))) continue;
             if (!raw.Edits.Any(e => off >= e.Offset - reach && off < e.Offset + e.Length + reach)) far++;
         }
         Assert.Equal(0, far);
@@ -252,10 +256,10 @@ public class RegressionTests
         for (int i = 0; i < 200; i++) BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(4 * i), 0.0125f);
         var wav = RawWav(FmtBody(TagExtensible, 2, 96000, 32, subFormat: TagFloat), data);
 
-        var info = MediaProbe.Probe(wav);
+        var info = MediaProbe.Probe(wav.View());
 
         Assert.NotNull(info.Wav);
-        Assert.Equal(0.0125f, Waveform.Extract(wav, info.Wav!, 4).Max.Max(), precision: 4);
+        Assert.Equal(0.0125f, Waveform.Extract(wav.View(), info.Wav!, 4).Max.Max(), precision: 4);
     }
 
     [Fact]
@@ -263,7 +267,7 @@ public class RegressionTests
     {
         var data = new byte[3 * 100];
         var wav = RawWav(FmtBody(TagExtensible, 1, 48000, 24, subFormat: TagPcm), data);
-        var info = MediaProbe.Probe(wav);
+        var info = MediaProbe.Probe(wav.View());
         Assert.NotNull(info.Wav);
         Assert.Equal(24, info.Wav!.BitsPerSample);
     }
@@ -275,7 +279,7 @@ public class RegressionTests
     public void Probe_Rejects_Non_Pcm_Encodings(ushort tag, int bits, ushort subFormat)
     {
         var wav = RawWav(FmtBody(tag, 1, 8000, bits, subFormat), new byte[200]);
-        Assert.Null(MediaProbe.Probe(wav).Wav);
+        Assert.Null(MediaProbe.Probe(wav.View()).Wav);
     }
 
     // ---- 8 / c. parcours RIFF : la racine ne dicte plus rien, on s'arrête à "data" ----
@@ -290,7 +294,7 @@ public class RegressionTests
         Encoding.Latin1.GetBytes("Ma vé en rose").CopyTo(tag, 3);
         var data = Pcm16(Sine(8000, 800, 440, 0.5));
 
-        var info = MediaProbe.Probe(RawWav(FmtBody(TagPcm, 1, 8000, 16), data, afterRiff: tag));
+        var info = MediaProbe.Probe(RawWav(FmtBody(TagPcm, 1, 8000, 16), data, afterRiff: tag).View());
 
         Assert.NotNull(info.Wav);
         Assert.Equal(data.Length, info.Wav!.DataLength);
@@ -303,7 +307,7 @@ public class RegressionTests
     public void Probe_Ignores_A_Wrong_Riff_Size(uint riffSize)
     {
         var data = Pcm16(Sine(8000, 4000, 440, 0.5));
-        var info = MediaProbe.Probe(RawWav(FmtBody(TagPcm, 1, 8000, 16), data, riffSize: riffSize));
+        var info = MediaProbe.Probe(RawWav(FmtBody(TagPcm, 1, 8000, 16), data, riffSize: riffSize).View());
         Assert.NotNull(info.Wav);
         Assert.Equal(data.Length, info.Wav!.DataLength);
     }
@@ -315,7 +319,7 @@ public class RegressionTests
         var data = Pcm16(Sine(8000, 4000, 440, 0.5));
         var wav = RawWav(FmtBody(TagPcm, 1, 8000, 16), data, riffSize: 0xFFFFFFFF, dataSize: 0xFFFFFFFF);
 
-        var info = MediaProbe.Probe(wav);
+        var info = MediaProbe.Probe(wav.View());
 
         Assert.NotNull(info.Wav);
         Assert.Equal(wav.Length - info.Wav!.DataOffset, info.Wav.DataLength);

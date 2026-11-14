@@ -68,10 +68,9 @@ public static class AudioDestruction
         int frames = spanLen / frameSize;
         if (frames <= 0) return edits;
 
-        // État avant la passe. FileBuffer.Read est interne au cœur partagé —
-        // Current, lui, est public : c'est la même chose ici, la fenêtre est
-        // déjà bornée à [spanStart, spanEnd) donc ni copie ni offset en trop.
-        var baseBytes = buffer.Current.Slice(spanStart, spanLen).ToArray();
+        // État avant la passe, lu sur la seule étendue [spanStart, spanEnd)
+        var baseBytes = new byte[spanLen];
+        buffer.CurrentView.Read(spanStart, baseBytes);
         var destBytes = (byte[])baseBytes.Clone();             // destruction brute d'octets
         foreach (var e in edits)
         {

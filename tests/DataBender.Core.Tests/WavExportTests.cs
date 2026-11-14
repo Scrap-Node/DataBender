@@ -18,7 +18,7 @@ public class WavExportTests
 
         var bytes = await ExportAsync(buffer, WavExportKind.Raw);
 
-        Assert.Equal(buffer.Current.ToArray(), bytes);
+        Assert.Equal(buffer.CurrentView.ReadAll(), bytes);
     }
 
     // ---------- réparé ----------
@@ -43,8 +43,8 @@ public class WavExportTests
         var bytes = await ExportAsync(buffer, WavExportKind.Repaired);
 
         Assert.Equal(wav.AsSpan(0, 44).ToArray(), bytes.AsSpan(0, 44).ToArray());
-        Assert.Equal(buffer.Current[44..].ToArray(), bytes.AsSpan(44).ToArray());
-        Assert.NotNull(MediaProbe.Probe(bytes).Wav);
+        Assert.Equal(buffer.CurrentView.ReadAll()[44..], bytes.AsSpan(44).ToArray());
+        Assert.NotNull(MediaProbe.Probe(bytes.View()).Wav);
     }
 
     [Fact]
@@ -159,7 +159,7 @@ public class WavExportTests
     /// <summary>Exporte, et vérifie au passage que la taille annoncée est la taille écrite.</summary>
     private static async Task<byte[]> ExportAsync(FileBuffer buffer, WavExportKind kind)
     {
-        var wav = MediaProbe.Probe(buffer.Original).Wav!;
+        var wav = MediaProbe.Probe(buffer.OriginalView).Wav!;
         using var output = new MemoryStream();
         await WavExport.WriteAsync(buffer, wav, kind, output);
         Assert.Equal(WavExport.Length(buffer, wav, kind), output.Length);
@@ -171,7 +171,8 @@ public class WavExportTests
     /// <summary>Écrit dans l'état courant, comme le ferait une passe.</summary>
     private static void Destroy(FileBuffer buffer, int offset, byte[] bytes)
     {
-        var old = buffer.Current.Slice(offset, bytes.Length).ToArray();
+        var old = new byte[bytes.Length];
+        buffer.CurrentView.Read(offset, old);
         new OperationJournal(buffer).Apply(new DestructionBatch("test", [new ByteEdit(offset, old, bytes)]));
     }
 

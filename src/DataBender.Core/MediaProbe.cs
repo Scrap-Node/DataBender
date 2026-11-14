@@ -84,8 +84,17 @@ public sealed record WavHeader(string Format, int PayloadStart, int PayloadLengt
 /// <summary>Détection du format. WAV PCM uniquement — c'est le seul format supporté.</summary>
 public static class MediaProbe
 {
-    public static WavHeader Probe(ReadOnlySpan<byte> data)
-        => TryParseWav(data, out var info) ? info : WavHeader.Unsupported(data.Length);
+    /// <summary>
+    /// Lit l'en-tête d'un état du fichier : seulement les en-têtes de chunk et
+    /// le corps de "fmt ", jamais les échantillons.
+    /// </summary>
+    public static WavHeader Probe(ByteView data)
+    {
+        ArgumentNullException.ThrowIfNull(data);
+        // RiffChunk et WavFormat restent sur 32 bits jusqu'au lot 2 de DataGlitchCore#7
+        int length = (int)Math.Min(data.Length, int.MaxValue);
+        return TryParseWav(data, length, out var info) ? info : WavHeader.Unsupported(length);
+    }
 
     /// <summary>
     /// Parcours à plat des enfants directs de la racine, arrêté au premier
@@ -101,26 +110,35 @@ public static class MediaProbe
     /// le fichier tronqué au cap RAM et les WAV de flux, dont "data" annonce
     /// 0xFFFFFFFF faute de connaître sa taille à l'écriture.
     /// </summary>
-    private static bool TryParseWav(ReadOnlySpan<byte> data, out WavHeader info)
+    private static bool TryParseWav(ByteView data, int length, out WavHeader info)
     {
-        info = WavHeader.Unsupported(data.Length);
-        if (data.Length < 12 || !data[..4].SequenceEqual("RIFF"u8) || !data.Slice(8, 4).SequenceEqual("WAVE"u8))
+        info = WavHeader.Unsupported(length);
+        Span<byte> head = stackalloc byte[12];
+        if (length < 12) return false;
+        data.Read(0, head);
+        if (!head[..4].SequenceEqual("RIFF"u8) || !head.Slice(8, 4).SequenceEqual("WAVE"u8))
             return false;
 
         int format = -1, sampleRate = 0, channels = 0, bits = 0;
         int dataOffset = -1, dataLength = 0;
 
+        // assez pour WAVE_FORMAT_EXTENSIBLE et son GUID de sous-format, tout ce que lit ResolveFormat
+        Span<byte> fmtBytes = stackalloc byte[ExtensibleFmtLength];
+        Span<byte> header = stackalloc byte[8];
         long pos = 12;
-        while (pos + 8 <= data.Length)
+        while (pos + 8 <= length)
         {
             int at = (int)pos;
-            var id = data.Slice(at, 4);
-            uint size = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(at + 4, 4));
+            data.Read(at, header);
+            var id = header[..4];
+            uint size = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(4, 4));
             int body = at + 8;
 
-            if (id.SequenceEqual("fmt "u8) && size >= 16 && body + 16 <= data.Length)
+            if (id.SequenceEqual("fmt "u8) && size >= 16 && body + 16 <= length)
             {
-                var fmt = data.Slice(body, (int)Math.Min(size, (uint)(data.Length - body)));
+                int fmtLength = (int)Math.Min(size, (uint)(length - body));
+                var fmt = fmtBytes[..Math.Min(fmtLength, ExtensibleFmtLength)];
+                data.Read(body, fmt);
                 format = ResolveFormat(fmt);
                 channels = BinaryPrimitives.ReadInt16LittleEndian(fmt.Slice(2, 2));
                 sampleRate = BinaryPrimitives.ReadInt32LittleEndian(fmt.Slice(4, 4));
@@ -129,7 +147,7 @@ public static class MediaProbe
             else if (id.SequenceEqual("data"u8))
             {
                 dataOffset = body;
-                dataLength = (int)Math.Min(size, (long)(data.Length - body));
+                dataLength = (int)Math.Min(size, (long)(length - body));
                 break;
             }
 
@@ -147,6 +165,9 @@ public static class MediaProbe
         info = new WavHeader("WAV PCM", dataOffset, dataLength, wav);
         return true;
     }
+
+    /// <summary>Corps de "fmt " lu au plus : celui de WAVE_FORMAT_EXTENSIBLE, GUID de sous-format compris.</summary>
+    private const int ExtensibleFmtLength = 40;
 
     private const int FormatPcm = 1, FormatFloat = 3;
     private const ushort FormatExtensible = 0xFFFE;

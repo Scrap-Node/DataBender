@@ -20,14 +20,20 @@ public static class Spectrogram
     // Plancher d'affichage : plus bas, le bruit de fond occupe tout l'écran.
     private const double FloorDb = -78.0;
 
-    public static SpectrogramData Compute(ReadOnlySpan<byte> data, WavFormat wav, int columns, int rows, ViewWindow view = default)
+    /// <summary>
+    /// Spectrogramme de la fenêtre <paramref name="view"/>. Ne lit que ses
+    /// colonnes : une fenêtre d'analyse de <c>FftSize</c> frames par colonne,
+    /// quelle que soit la taille du fichier.
+    /// </summary>
+    public static SpectrogramData Compute(ByteView data, WavFormat wav, int columns, int rows, ViewWindow view = default)
     {
+        ArgumentNullException.ThrowIfNull(data);
         if (view.Span <= 0) view = ViewWindow.Full;
         columns = Math.Max(1, columns);
         rows = Math.Max(1, rows);
 
         int frameSize = PcmCodec.FrameSize(wav);
-        int available = Math.Max(0, Math.Min(wav.DataLength, data.Length - wav.DataOffset));
+        int available = (int)Math.Max(0, Math.Min(wav.DataLength, data.Length - wav.DataOffset));
         int total = PcmCodec.FrameCount(available, wav);
         if (total < FftSize) return SpectrogramData.Empty(columns, rows);
 
@@ -43,6 +49,7 @@ public static class Spectrogram
         var re = new float[FftSize];
         var im = new float[FftSize];
         var mag = new float[FftSize / 2 + 1];
+        var samples = new byte[FftSize * frameSize];
 
         double nyquist = FrequencyScale.Nyquist(wav);
         double binHz = (double)wav.SampleRate / FftSize;
@@ -65,13 +72,14 @@ public static class Spectrogram
             // fenêtre centrée sur la colonne, bornée au fichier entier
             long center = viewFrom + (long)((c + 0.5) / columns * frames);
             int start = (int)Math.Clamp(center - FftSize / 2, 0, Math.Max(0, total - FftSize));
+            data.Read(wav.DataOffset + (long)start * frameSize, samples);
 
             for (int i = 0; i < FftSize; i++)
             {
-                int off = wav.DataOffset + (start + i) * frameSize;
+                int off = i * frameSize;
                 float sum = 0f;
                 for (int ch = 0; ch < channels; ch++)
-                    sum += PcmCodec.Read(data.Slice(off + ch * bytesPerSample, bytesPerSample), wav);
+                    sum += PcmCodec.Read(samples.AsSpan(off + ch * bytesPerSample, bytesPerSample), wav);
                 re[i] = sum / channels * win[i];
                 im[i] = 0f;
             }

@@ -82,13 +82,13 @@ internal static class DataBenderApi
             return Refused($"Chargement impossible : {ex.Message}");
         }
 
-        var header = MediaProbe.Probe(buffer.Original);
+        var header = MediaProbe.Probe(buffer.OriginalView);
         if (header.Wav is null)
             return Refused("Seul le WAV PCM est supporté. Ce fichier n'a pas pu être lu comme tel.");
 
         var session = store.Add(buffer, header, mb);
         var w = session.Wav;
-        var overview = Waveform.Extract(buffer.Original, w, OverviewBuckets, ViewWindow.Full);
+        var overview = Waveform.Extract(buffer.OriginalView, w, OverviewBuckets, ViewWindow.Full);
         var dto = new FileDto(
             session.Id,
             buffer.FileName,
@@ -123,14 +123,14 @@ internal static class DataBenderApi
         try
         {
             var w = s.Wav;
-            var original = Waveform.Extract(s.Buffer.Original, w, Buckets, view);
-            var current = Waveform.Extract(s.Buffer.Current, w, Buckets, view);
-            var spectro = Spectrogram.Compute(s.Buffer.Current, w, SpectroColumns, SpectroRows, view);
+            var original = Waveform.Extract(s.Buffer.OriginalView, w, Buckets, view);
+            var current = Waveform.Extract(s.Buffer.CurrentView, w, Buckets, view);
+            var spectro = Spectrogram.Compute(s.Buffer.CurrentView, w, SpectroColumns, SpectroRows, view);
 
             // diff limitée à la fenêtre visible, alignée sur les courbes
             int from = w.DataOffset + (int)(view.Start * w.DataLength);
             int length = Math.Max(1, (int)(view.Span * w.DataLength));
-            var diff = DiffMap.Compute(s.Buffer.Original, s.Buffer.Current, Buckets, from, length);
+            var diff = DiffMap.Compute(s.Buffer.OriginalView, s.Buffer.CurrentView, Buckets, from, length);
 
             return Results.Ok(new ViewDto(
                 view.Start,
@@ -256,7 +256,7 @@ internal static class DataBenderApi
     private static HistoryDto History(Session s)
     {
         var w = s.Wav;
-        var whole = DiffMap.Compute(s.Buffer.Original, s.Buffer.Current, 1, w.DataOffset, w.DataLength);
+        var whole = DiffMap.Compute(s.Buffer.OriginalView, s.Buffer.CurrentView, 1, w.DataOffset, w.DataLength);
         double pct = whole.Length > 0 ? whole[0] * 100.0 : 0;
         return new HistoryDto(s.Journal.History.Count, s.Journal.CanUndo, s.Journal.CanRedo, s.TotalChanged, pct, s.Version);
     }
