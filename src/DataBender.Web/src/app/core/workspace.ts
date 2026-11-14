@@ -28,7 +28,7 @@ export class Workspace {
 
   // ---------- fichier ----------
   readonly limits = signal<Limits>({ defaultMaxMb: 200, maxMbCeiling: 2000 });
-  /** Cap RAM du prochain chargement, en Mo. */
+  /** Taille maximale du prochain chargement, en Mo. */
   readonly maxMb = signal(200);
   readonly file = signal<FileInfo | null>(null);
   readonly history = signal<History | null>(null);
