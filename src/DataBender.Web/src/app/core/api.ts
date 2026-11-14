@@ -156,9 +156,14 @@ export class DataBenderApi {
     return this.json(`/api/files/${id}/${step}`, { method: 'POST' });
   }
 
-  /** Le WAV complet : gardé en entier, il se lit à n'importe quelle position. */
-  async audio(id: string, kind: 'original' | 'current'): Promise<Blob> {
-    return (await this.request(`/api/files/${id}/audio/${kind}`)).blob();
+  /**
+   * L'adresse d'une piste, que le lecteur lit en flux par requêtes de plage :
+   * ni le serveur ni la WebView n'en font de copie complète. Le détruit porte
+   * la version de l'état courant ; périmée, le serveur répond 409.
+   */
+  audioUrl(id: string, kind: 'original' | 'current', version?: number): string {
+    const url = `/api/files/${id}/audio/${kind}`;
+    return kind === 'current' && version !== undefined ? `${url}?v=${version}` : url;
   }
 
   host(): Promise<HostInfo> {

@@ -196,6 +196,42 @@ public sealed class ApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Audio_AnswersRangeRequests()
+    {
+        var wav = Wav(seconds: 1);
+        var file = await UploadAsync(wav);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/files/{file.Id}/audio/original");
+        request.Headers.Range = new RangeHeaderValue(10, 109);
+        using var response = await _client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.PartialContent, response.StatusCode);
+        Assert.Equal($"bytes 10-109/{wav.Length}", response.Content.Headers.ContentRange?.ToString());
+        Assert.Equal(wav.AsSpan(10, 100).ToArray(), await response.Content.ReadAsByteArrayAsync());
+        Assert.Contains("bytes", response.Headers.AcceptRanges);
+    }
+
+    [Fact]
+    public async Task Audio_RefusesAStaleVersionOfTheDestroyedTrack()
+    {
+        var wav = Wav(seconds: 1);
+        var file = await UploadAsync(wav);
+        int before = file.History.Version;
+        var pass = await PassAsync(file.Id, density: 1.0);
+        Assert.NotEqual(before, pass.History.Version);
+
+        var stale = await _client.GetAsync($"/api/files/{file.Id}/audio/current?v={before}");
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+
+        var fresh = await _client.GetAsync($"/api/files/{file.Id}/audio/current?v={pass.History.Version}");
+        Assert.Equal(HttpStatusCode.OK, fresh.StatusCode);
+        Assert.NotEqual(wav, await fresh.Content.ReadAsByteArrayAsync());
+
+        // l'original ne change jamais : il n'a pas de version
+        Assert.Equal(wav, await _client.GetByteArrayAsync($"/api/files/{file.Id}/audio/original?v={before}"));
+    }
+
+    [Fact]
     public async Task Export_RawIsTheCurrentBuffer_RepairedRestoresTheHeader()
     {
         var wav = Wav(seconds: 1);

@@ -264,32 +264,46 @@ internal static class DataBenderApi
     // ---------- écoute et export ----------
 
     /// <summary>
-    /// Le WAV complet, original ou détruit. Le front le garde en entier pour
-    /// sauter n'importe où sans requête de plage.
+    /// Le WAV, original ou détruit, servi en flux avec requêtes de plage : le
+    /// lecteur du front n'en demande que ce qu'il joue, sans copie complète ni
+    /// ici, ni dans la WebView. Chaque morceau est lu sous le verrou.
+    ///
+    /// Le détruit change à chaque passe : <c>v</c> est la version que le front
+    /// connaît (<see cref="HistoryDto.Version"/>). Périmée, la requête reçoit un
+    /// 409 et le front recharge son lecteur. L'original ne change jamais.
     /// </summary>
-    private static async Task<IResult> AudioAsync(string id, string kind, HttpResponse response, SessionStore store, CancellationToken ct)
+    private static async Task<IResult> AudioAsync(string id, string kind, int? v, HttpResponse response, SessionStore store, CancellationToken ct)
     {
         if (store.Get(id) is not { } s) return Gone();
+        if (kind is not ("original" or "current")) return Results.NotFound();
 
-        byte[] bytes;
+        int version;
         await s.Gate.WaitAsync(ct);
         try
         {
-            bytes = kind switch
-            {
-                "original" => s.Buffer.Original.ToArray(),
-                "current" => s.Buffer.SnapshotCurrent(),
-                _ => [],
-            };
+            version = s.Version;
         }
         finally
         {
             s.Gate.Release();
         }
 
-        if (bytes.Length == 0) return Results.NotFound();
+        SessionStream stream;
+        EntityTagHeaderValue tag;
+        if (kind == "original")
+        {
+            stream = new SessionStream(s, s.Buffer.OriginalView, version: null);
+            tag = new EntityTagHeaderValue("\"original\"");
+        }
+        else
+        {
+            if (v is int asked && asked != version) return StaleAudio();
+            stream = new SessionStream(s, s.Buffer.CurrentView, version);
+            tag = new EntityTagHeaderValue($"\"v{version}\"");
+        }
+
         response.Headers.CacheControl = "no-store";
-        return Results.File(bytes, "audio/wav");
+        return Results.Stream(stream, "audio/wav", entityTag: tag, enableRangeProcessing: true);
     }
 
     private static readonly SaveFileType WavType = new("Audio WAV", ".wav");
@@ -391,6 +405,12 @@ internal static class DataBenderApi
 
     private static IResult Refused(string detail) =>
         Results.Problem(detail: detail, statusCode: StatusCodes.Status400BadRequest, title: "Fichier refusé");
+
+    private static IResult StaleAudio() =>
+        Results.Problem(
+            detail: "L'audio détruit a changé depuis : recharge le lecteur.",
+            statusCode: StatusCodes.Status409Conflict,
+            title: "Audio périmé");
 
     private static IResult Gone() =>
         Results.Problem(

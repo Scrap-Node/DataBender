@@ -1,0 +1,54 @@
+using DataBender.Core;
+using DataGlitchCore.Core;
+
+namespace DataBender.Server.Tests;
+
+/// <summary>Le flux de l'écoute : lu sous le verrou, et lié à la version de l'état courant.</summary>
+public sealed class SessionStreamTests
+{
+    private static Session NewSession(byte[] bytes) =>
+        new(FileBuffer.FromBytes("a.wav", bytes), WavHeader.Unsupported(bytes.Length), 200);
+
+    [Fact]
+    public void Stream_StopsWhenTheStateChangesUnderIt()
+    {
+        var bytes = Enumerable.Range(0, 64).Select(i => (byte)i).ToArray();
+        var session = NewSession(bytes);
+        using var stream = new SessionStream(session, session.Buffer.CurrentView, session.Version);
+        var chunk = new byte[16];
+
+        Assert.Equal(16, stream.Read(chunk, 0, 16));
+        session.Version++; // une passe est passée
+        Assert.Throws<IOException>(() => stream.Read(chunk, 0, 16));
+    }
+
+    [Fact]
+    public async Task Stream_WaitsForTheSessionLock()
+    {
+        var session = NewSession(new byte[64]);
+        using var stream = new SessionStream(session, session.Buffer.OriginalView, version: null);
+
+        await session.Gate.WaitAsync();
+        var read = stream.ReadAsync(new byte[8]).AsTask();
+        await Task.Delay(50);
+        Assert.False(read.IsCompleted); // une passe tient le verrou : la lecture attend
+
+        session.Gate.Release();
+        Assert.Equal(8, await read);
+    }
+
+    [Fact]
+    public void Stream_IsSeekable_ForRangeRequests()
+    {
+        var bytes = Enumerable.Range(0, 64).Select(i => (byte)i).ToArray();
+        var session = NewSession(bytes);
+        using var stream = new SessionStream(session, session.Buffer.OriginalView, version: null);
+
+        Assert.True(stream.CanSeek);
+        Assert.Equal(64, stream.Length);
+        stream.Seek(40, SeekOrigin.Begin);
+        var tail = new byte[30];
+        Assert.Equal(24, stream.Read(tail, 0, 30));
+        Assert.Equal(bytes[40..], tail[..24]);
+    }
+}

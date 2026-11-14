@@ -16,13 +16,6 @@ import { Player, type Track } from './player';
 import { ViewWindow } from './view-window';
 
 /**
- * Au-delà de cette taille, la piste détruite n'est plus préchargée après
- * chaque passe : le transfert coûterait plus cher que le confort d'une bascule
- * instantanée.
- */
-const AUDIO_PRELOAD_LIMIT = 64 * 1024 * 1024;
-
-/**
  * L'état de l'écran et ce qui le fait bouger : le fichier chargé, la fenêtre
  * visible, la zone et la bande visées, les réglages de destruction, le journal
  * et la barre d'état. Le serveur garde les octets ; ici, on décide de ce qu'on
@@ -91,7 +84,7 @@ export class Workspace {
   private viewPending = false;
 
   constructor() {
-    this.player.provider = (track) => this.fetchTrack(track);
+    this.player.provider = (track) => this.trackUrl(track);
     this.player.onUnreadable = () =>
       this.status.set(
         "Lecture impossible : le header audio a été détruit, le fichier n'est plus décodable.",
@@ -133,8 +126,7 @@ export class Workspace {
       this.data.set(null);
       this.status.set('Fichier chargé.');
       await this.refreshView();
-      const original = await this.api.audio(info.id, 'original');
-      if (this.file()?.id === info.id) this.player.setTrack('orig', original);
+      if (this.file()?.id === info.id) this.player.setTrack('orig', this.api.audioUrl(info.id, 'original'));
     } catch (e) {
       this.error.set(message(e));
       this.status.set('Chargement impossible.');
@@ -265,8 +257,9 @@ export class Workspace {
       this.status.set(status);
       await this.refreshView();
 
-      // préchargée, la piste détruite se bascule au clic droit sans attendre
-      if (file.length <= AUDIO_PRELOAD_LIMIT) await this.preload('dest');
+      // posée tout de suite, la piste détruite se bascule au clic droit sans attendre :
+      // le lecteur n'en lit que l'en-tête, quelle que soit la taille du fichier
+      this.preload('dest');
     } catch (e) {
       this.status.set(message(e));
     } finally {
@@ -338,20 +331,18 @@ export class Workspace {
     }
   }
 
-  private async preload(track: Track): Promise<void> {
-    const audio = await this.fetchTrack(track);
-    if (audio && !this.player.has(track)) this.player.setTrack(track, audio);
+  private preload(track: Track): void {
+    const url = this.trackUrl(track);
+    if (url && !this.player.has(track)) this.player.setTrack(track, url);
   }
 
-  private async fetchTrack(track: Track): Promise<Blob | null> {
+  /** L'adresse d'une piste pour l'état courant : le détruit porte la version du journal. */
+  private trackUrl(track: Track): string | null {
     const file = this.file();
     if (!file) return null;
-    try {
-      return await this.api.audio(file.id, track === 'orig' ? 'original' : 'current');
-    } catch (e) {
-      this.status.set(message(e));
-      return null;
-    }
+    return track === 'orig'
+      ? this.api.audioUrl(file.id, 'original')
+      : this.api.audioUrl(file.id, 'current', this.history()?.version);
   }
 
   private minSpan(): number {
