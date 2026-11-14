@@ -158,6 +158,30 @@ public sealed class ApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task History_KeepsTwentyPasses_AndResetStillErasesTheMergedOnes()
+    {
+        var file = await UploadAsync(Wav(seconds: 1));
+        for (int i = 0; i < 21; i++) Assert.True((await PassAsync(file.Id, density: 1.0)).Applied);
+
+        // D7 : 20 passes annulables ; la plus ancienne a fusionné et reste en place (spec §7)
+        StepResult step;
+        int undone = 0;
+        while ((step = await StepAsync(file.Id, "undo")).Changed) undone++;
+        Assert.Equal(20, undone);
+        Assert.Equal(0, step.History.Passes);
+        Assert.False(step.History.CanUndo);
+        Assert.True(step.History.ChangedPct > 0);
+        Assert.True(step.History.TotalChanged > 0);
+
+        // le retour à l'original change bien les octets : l'audio en cache est périmé
+        var reset = await StepAsync(file.Id, "reset");
+        Assert.True(reset.Changed);
+        Assert.True(reset.History.Version > step.History.Version);
+        Assert.Equal(0, reset.History.ChangedPct);
+        Assert.False((await StepAsync(file.Id, "reset")).Changed);
+    }
+
+    [Fact]
     public async Task Pass_SaysWhenNothingWasTouched()
     {
         var file = await UploadAsync(Wav(seconds: 1));
@@ -193,6 +217,42 @@ public sealed class ApiTests : IAsyncLifetime
         Assert.Equal("audio/wav", export.Content.Headers.ContentType?.MediaType);
         Assert.Equal("essai_databent.wav", export.Content.Headers.ContentDisposition?.FileName?.Trim('"'));
         Assert.Equal(await _client.GetByteArrayAsync($"/api/files/{file.Id}/audio/current"), await export.Content.ReadAsByteArrayAsync());
+    }
+
+    [Fact]
+    public async Task Audio_AnswersRangeRequests()
+    {
+        var wav = Wav(seconds: 1);
+        var file = await UploadAsync(wav);
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"/api/files/{file.Id}/audio/original");
+        request.Headers.Range = new RangeHeaderValue(10, 109);
+        using var response = await _client.SendAsync(request);
+
+        Assert.Equal(HttpStatusCode.PartialContent, response.StatusCode);
+        Assert.Equal($"bytes 10-109/{wav.Length}", response.Content.Headers.ContentRange?.ToString());
+        Assert.Equal(wav.AsSpan(10, 100).ToArray(), await response.Content.ReadAsByteArrayAsync());
+        Assert.Contains("bytes", response.Headers.AcceptRanges);
+    }
+
+    [Fact]
+    public async Task Audio_RefusesAStaleVersionOfTheDestroyedTrack()
+    {
+        var wav = Wav(seconds: 1);
+        var file = await UploadAsync(wav);
+        int before = file.History.Version;
+        var pass = await PassAsync(file.Id, density: 1.0);
+        Assert.NotEqual(before, pass.History.Version);
+
+        var stale = await _client.GetAsync($"/api/files/{file.Id}/audio/current?v={before}");
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+
+        var fresh = await _client.GetAsync($"/api/files/{file.Id}/audio/current?v={pass.History.Version}");
+        Assert.Equal(HttpStatusCode.OK, fresh.StatusCode);
+        Assert.NotEqual(wav, await fresh.Content.ReadAsByteArrayAsync());
+
+        // l'original ne change jamais : il n'a pas de version
+        Assert.Equal(wav, await _client.GetByteArrayAsync($"/api/files/{file.Id}/audio/original?v={before}"));
     }
 
     [Fact]

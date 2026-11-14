@@ -96,13 +96,12 @@ public class CoreTests
     [Fact]
     public void Batch_FirstOffset_Is_The_Earliest_Edit()
     {
-        var batch = new DestructionBatch("t", new[]
-        {
-            new ByteEdit(500, new byte[1], new byte[1]),
-            new ByteEdit(120, new byte[1], new byte[1]),
-            new ByteEdit(900, new byte[1], new byte[1]),
-        });
+        var buffer = FileBuffer.FromBytes("x", new byte[1000]);
+        using var builder = buffer.BeginPass();
+        foreach (int at in new[] { 120, 500, 900 }) builder.WriteDiff(at, [0], [1], mergeGap: 0);
+        using var batch = builder.Build("t");
         Assert.Equal(120, batch.FirstOffset);
+        Assert.Equal(901, batch.LastOffset);
     }
 
     // ---- Waveform / Spectrogram sur fenêtre zoomée (ViewWindow, partagé) ----
@@ -115,10 +114,10 @@ public class CoreTests
         for (int i = 0; i < samples.Length; i++) samples[i] = 0;
         for (int i = 22050; i < 22050 + 40; i++) samples[i] = 30000;
         var wav = BuildWav(samples, 44100);
-        var fmt = MediaProbe.Probe(wav).Wav!;
+        var fmt = MediaProbe.Probe(wav.View()).Wav!;
 
-        var full = Waveform.Extract(wav, fmt, 64, ViewWindow.Full);
-        var zoom = Waveform.Extract(wav, fmt, 64, new ViewWindow(0.49, 0.51));
+        var full = Waveform.Extract(wav.View(), fmt, 64, ViewWindow.Full);
+        var zoom = Waveform.Extract(wav.View(), fmt, 64, new ViewWindow(0.49, 0.51));
 
         int fullHot = full.Max.Count(v => v > 0.5f);
         int zoomHot = zoom.Max.Count(v => v > 0.5f);
@@ -132,10 +131,10 @@ public class CoreTests
         var samples = new short[8000];
         for (int i = 0; i < 4000; i++) samples[i] = 25000;
         var wav = BuildWav(samples, 8000);
-        var fmt = MediaProbe.Probe(wav).Wav!;
+        var fmt = MediaProbe.Probe(wav.View()).Wav!;
 
-        var firstHalf = Waveform.Extract(wav, fmt, 32, new ViewWindow(0.0, 0.5));
-        var secondHalf = Waveform.Extract(wav, fmt, 32, new ViewWindow(0.5, 1.0));
+        var firstHalf = Waveform.Extract(wav.View(), fmt, 32, new ViewWindow(0.0, 0.5));
+        var secondHalf = Waveform.Extract(wav.View(), fmt, 32, new ViewWindow(0.5, 1.0));
 
         Assert.All(firstHalf.Max, v => Assert.True(v > 0.5f));
         Assert.All(secondHalf.Max, v => Assert.True(Math.Abs(v) < 0.01f));
@@ -149,7 +148,7 @@ public class CoreTests
         var s = new short[n];
         for (int i = 0; i < n / 2; i++) s[i] = (short)(Math.Sin(2 * Math.PI * 5000 * i / rate) * 20000);
         var wav = BuildWav(s, rate);
-        var fmt = MediaProbe.Probe(wav).Wav!;
+        var fmt = MediaProbe.Probe(wav.View()).Wav!;
 
         double Energy(SpectrogramData sp)
         {
@@ -164,8 +163,8 @@ public class CoreTests
             return peak;
         }
 
-        var onTone = Spectrogram.Compute(wav, fmt, 32, 64, new ViewWindow(0.05, 0.40));
-        var onSilence = Spectrogram.Compute(wav, fmt, 32, 64, new ViewWindow(0.60, 0.95));
+        var onTone = Spectrogram.Compute(wav.View(), fmt, 32, 64, new ViewWindow(0.05, 0.40));
+        var onSilence = Spectrogram.Compute(wav.View(), fmt, 32, 64, new ViewWindow(0.60, 0.95));
         Assert.True(Energy(onTone) > Energy(onSilence) * 2,
             $"la fenêtre zoomée doit suivre le signal : {Energy(onTone)} vs {Energy(onSilence)}");
     }
@@ -364,8 +363,8 @@ public class CoreTests
         journal.Apply(AudioDestruction.BuildBatch(buf, opts, band, header));
 
         var fmt = header.Wav!;
-        var before = ReadMono(buf.Original, fmt);
-        var after = ReadMono(buf.Current, fmt);
+        var before = ReadMono(buf.Original.ReadAll(), fmt);
+        var after = ReadMono(buf.Current.ReadAll(), fmt);
 
         double lowBefore = ToneEnergy(before, fmt.SampleRate, 300f);
         double lowAfter = ToneEnergy(after, fmt.SampleRate, 300f);
@@ -390,10 +389,32 @@ public class CoreTests
         var band = new BandSelection { LowHz = 2000, HighHz = 8000 };
 
         journal.Apply(AudioDestruction.BuildBatch(buf, opts, band, header));
-        Assert.NotEqual(buf.Original.ToArray(), buf.Current.ToArray());
+        Assert.NotEqual(buf.Original.ReadAll(), buf.Current.ReadAll());
 
         journal.Undo();
-        Assert.Equal(buf.Original.ToArray(), buf.Current.ToArray());
+        Assert.Equal(buf.Original.ReadAll(), buf.Current.ReadAll());
+    }
+
+    [Fact]
+    public void A_Band_Confined_Pass_Counts_Twice_Against_The_Disk_Budget()
+    {
+        // deux segments écrits, la passe brute puis la filtrée (spec du buffer, §6.2 et §6.4)
+        var wav = BuildToneWav(new[] { 300f, 9000f });
+        var buf = FileBuffer.FromBytes("t.wav", wav);
+        var header = MediaProbe.Probe(buf.Original);
+        var opts = new DestructionOptions { Seed = 3, Density = 1.0, BlockSize = 64, Operator = DestructionOperator.Xor, XorMask = 0x0F };
+        long one = DestructionEngine.EstimateSegmentBytes(buf, opts, header.ToMask(opts.ProtectHeader));
+        var journal = new OperationJournal(buf, new JournalOptions { DiskBudgetBytes = wav.Length + one + one / 2 });
+
+        var band = new BandSelection { LowHz = 6000, HighHz = 15000 };
+        var refused = Assert.Throws<DiskBudgetExceededException>(() => AudioDestruction.BuildBatch(buf, opts, band, header, journal));
+        Assert.Contains("Rien n'a été modifié", refused.Message);
+        Assert.Equal(wav, buf.Current.ReadAll());
+
+        // sur toute la bande, un seul segment : la même passe tient
+        var full = new BandSelection { LowHz = FrequencyScale.MinHz, HighHz = FrequencyScale.Nyquist(header.Wav!) };
+        journal.Apply(AudioDestruction.BuildBatch(buf, opts, full, header, journal));
+        Assert.True(journal.CanUndo);
     }
 
     [Fact]
@@ -409,7 +430,7 @@ public class CoreTests
 
         var batch = AudioDestruction.BuildBatch(buf, opts, band, header);
         // sur toute la bande on reste en databending pur : les octets valent la valeur fixe
-        Assert.All(batch.Edits, e => Assert.All(e.NewBytes, b => Assert.Equal(0xAB, b)));
+        Assert.All(batch.Writes(), e => Assert.All(e.New, b => Assert.Equal(0xAB, b)));
     }
 
     /// <summary>WAV mono 16 bits contenant la somme des fréquences données.</summary>
@@ -428,10 +449,10 @@ public class CoreTests
     private static float[] ReadMono(ReadOnlySpan<byte> data, WavFormat fmt)
     {
         int frameSize = PcmCodec.FrameSize(fmt);
-        int frames = PcmCodec.FrameCount(Math.Min(fmt.DataLength, data.Length - fmt.DataOffset), fmt);
+        int frames = (int)PcmCodec.FrameCount(Math.Min(fmt.DataLength, data.Length - fmt.DataOffset), fmt);
         var outp = new float[frames];
         for (int i = 0; i < frames; i++)
-            outp[i] = PcmCodec.Read(data.Slice(fmt.DataOffset + i * frameSize, PcmCodec.BytesPerSample(fmt)), fmt);
+            outp[i] = PcmCodec.Read(data.Slice((int)fmt.DataOffset + i * frameSize, PcmCodec.BytesPerSample(fmt)), fmt);
         return outp;
     }
 
@@ -441,8 +462,8 @@ public class CoreTests
     public void Spectrogram_Puts_Energy_At_The_Right_Height()
     {
         var wav = BuildToneWav(new[] { 5000f }, samples: 32768);
-        var info = MediaProbe.Probe(wav);
-        var spec = Spectrogram.Compute(wav, info.Wav!, columns: 40, rows: 64);
+        var info = MediaProbe.Probe(wav.View());
+        var spec = Spectrogram.Compute(wav.View(), info.Wav!, columns: 40, rows: 64);
 
         Assert.Equal(40 * 64, spec.Cells.Length);
 
@@ -459,8 +480,8 @@ public class CoreTests
     public void Spectrogram_Handles_Files_Too_Short_To_Analyse()
     {
         var wav = BuildWav(new short[16]);
-        var info = MediaProbe.Probe(wav);
-        var spec = Spectrogram.Compute(wav, info.Wav!, columns: 10, rows: 8);
+        var info = MediaProbe.Probe(wav.View());
+        var spec = Spectrogram.Compute(wav.View(), info.Wav!, columns: 10, rows: 8);
         Assert.Equal(80, spec.Cells.Length);
         Assert.All(spec.Cells, c => Assert.Equal(0, c));
     }
@@ -471,7 +492,7 @@ public class CoreTests
     public void Probe_Parses_Wav_Format()
     {
         var wav = BuildWav(new short[] { 0, 100, -100, 32767, -32768 }, sampleRate: 44100);
-        var info = MediaProbe.Probe(wav);
+        var info = MediaProbe.Probe(wav.View());
         Assert.Equal("WAV PCM", info.Format);
         Assert.NotNull(info.Wav);
         Assert.Equal(44100, info.Wav!.SampleRate);
@@ -486,7 +507,7 @@ public class CoreTests
     [InlineData(new byte[] { 1, 2, 3 })]                                                     // trop court
     public void Probe_Rejects_Everything_But_Wav(byte[] data)
     {
-        var info = MediaProbe.Probe(data);
+        var info = MediaProbe.Probe(data.View());
         Assert.Null(info.Wav);
         Assert.Equal("non supporté", info.Format);
     }
@@ -496,7 +517,7 @@ public class CoreTests
     {
         // 8000 échantillons mono 16 bits à 8 kHz = 1 seconde
         var wav = BuildWav(new short[8000], sampleRate: 8000);
-        var info = MediaProbe.Probe(wav);
+        var info = MediaProbe.Probe(wav.View());
         Assert.NotNull(info.Duration);
         Assert.Equal(1.0, info.Duration!.Value.TotalSeconds, precision: 3);
     }
@@ -505,8 +526,8 @@ public class CoreTests
     public void Waveform_Extract_Captures_Peaks()
     {
         var wav = BuildWav(new short[] { 0, 0, 32767, 32767, -32768, -32768 });
-        var info = MediaProbe.Probe(wav);
-        var wf = Waveform.Extract(wav, info.Wav!, buckets: 3);
+        var info = MediaProbe.Probe(wav.View());
+        var wf = Waveform.Extract(wav.View(), info.Wav!, buckets: 3);
 
         Assert.Equal(3, wf.Buckets);
         Assert.True(wf.Max[1] > 0.9f);   // pic positif
@@ -522,7 +543,7 @@ public class CoreTests
         // "fmt " et "data", sauté comme un chunk opaque sur toute sa taille
         // (padding compris) sans s'y tromper de "data".
         var wav = BuildWavWithListInfo(new short[] { 100, -100, 32767, -32768 }, sampleRate: 22050);
-        var info = MediaProbe.Probe(wav);
+        var info = MediaProbe.Probe(wav.View());
 
         Assert.NotNull(info.Wav);
         Assert.Equal(22050, info.Wav!.SampleRate);
@@ -539,7 +560,7 @@ public class CoreTests
         var whole = BuildWav(Enumerable.Repeat((short)1000, 5000).ToArray(), sampleRate: 44100);
         var truncated = whole.AsSpan(0, whole.Length - 3000).ToArray(); // coupé en plein milieu des échantillons
 
-        var info = MediaProbe.Probe(truncated);
+        var info = MediaProbe.Probe(truncated.View());
 
         Assert.NotNull(info.Wav);
         Assert.Equal(44100, info.Wav!.SampleRate);
@@ -556,7 +577,7 @@ public class CoreTests
         var whole = BuildWav(new short[] { 1, 2, 3, 4 });
         var truncated = whole.AsSpan(0, 20).ToArray(); // en plein milieu de "fmt "
 
-        var info = MediaProbe.Probe(truncated);
+        var info = MediaProbe.Probe(truncated.View());
 
         Assert.Null(info.Wav);
     }

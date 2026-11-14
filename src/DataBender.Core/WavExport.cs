@@ -76,7 +76,8 @@ public static class WavExport
 
         // pas de WriteByte : le corps d'une réponse Kestrel refuse les écritures synchrones
         if (layout.Pad) await destination.WriteAsync(new byte[1], ct).ConfigureAwait(false);
-        await destination.WriteAsync(layout.Trailer, ct).ConfigureAwait(false);
+        await CopyAsync(buffer.Original, layout.TrailerStart, layout.TrailerLength, destination, ct).ConfigureAwait(false);
+        if (layout.TrailerPadMissing) await destination.WriteAsync(new byte[1], ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -100,10 +101,14 @@ public static class WavExport
 
     private static bool IsFloat32(WavFormat wav) => wav.AudioFormat == 3 && wav.BitsPerSample == 32;
 
-    /// <summary>Le plan du WAV réparé : en-tête corrigé, part de signal gardée, octet d'alignement, chunks de queue.</summary>
-    private sealed record Layout(byte[] Header, int DataLength, bool Pad, byte[] Trailer)
+    /// <summary>
+    /// Le plan du WAV réparé : en-tête corrigé, part de signal gardée, octet
+    /// d'alignement, chunks de queue (recopiés de l'original, plus l'octet
+    /// d'alignement qui leur manquait parfois tout au bout du fichier).
+    /// </summary>
+    private sealed record Layout(byte[] Header, long DataLength, bool Pad, long TrailerStart, long TrailerLength, bool TrailerPadMissing)
     {
-        public long Length => Header.Length + DataLength + (Pad ? 1 : 0) + Trailer.Length;
+        public long Length => Header.Length + DataLength + (Pad ? 1 : 0) + TrailerLength + (TrailerPadMissing ? 1 : 0);
     }
 
     private static Layout Repair(FileBuffer buffer, WavFormat wav)
@@ -112,48 +117,73 @@ public static class WavExport
 
         // signal arrêté sur une frame entière : un fichier tronqué au cap peut couper un échantillon
         int blockAlign = Math.Max(1, wav.BitsPerSample / 8) * Math.Max(1, wav.Channels);
-        int dataLength = wav.DataLength - wav.DataLength % blockAlign;
+        long dataLength = wav.DataLength - wav.DataLength % blockAlign;
         bool pad = (dataLength & 1) != 0;
 
         // les chunks de queue commencent après le chunk "data" de l'original, octet d'alignement compris
         long tail = (long)wav.DataOffset + wav.DataLength + (wav.DataLength & 1);
-        byte[] trailer = tail < original.Length ? WellFormedChunks(original[(int)tail..]) : [];
+        var (trailerLength, padMissing) = tail < original.Length ? WellFormedChunks(original, tail) : (0, false);
 
         // "RIFF" taille "WAVE" … "data" taille : tout ce qui précède les échantillons
-        byte[] header = original[..wav.DataOffset].ToArray();
-        long total = header.Length + dataLength + (pad ? 1 : 0) + trailer.Length;
+        var header = new byte[(int)wav.DataOffset];
+        original.Read(0, header);
+        long total = header.Length + dataLength + (pad ? 1 : 0) + trailerLength + (padMissing ? 1 : 0);
         BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(4), (uint)(total - 8));
-        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(wav.DataOffset - 4), (uint)dataLength);
+        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan((int)wav.DataOffset - 4), (uint)dataLength);
 
-        return new Layout(header, dataLength, pad, trailer);
+        return new Layout(header, dataLength, pad, tail, trailerLength, padMissing);
     }
 
     /// <summary>
-    /// Les chunks complets en tête de <paramref name="data"/>, jusqu'au
-    /// premier qui ne l'est pas : identifiant illisible (un tag ID3v1 collé
-    /// derrière la racine, des octets quelconques) ou taille qui déborde.
+    /// Les chunks complets en tête de <c>[start, fin)</c>, jusqu'au premier qui
+    /// ne l'est pas : identifiant illisible (un tag ID3v1 collé derrière la
+    /// racine, des octets quelconques) ou taille qui déborde. Seuls leurs
+    /// en-têtes sont lus : leur longueur, et s'il leur manque l'octet
+    /// d'alignement tout au bout du fichier.
     /// </summary>
-    private static byte[] WellFormedChunks(ReadOnlySpan<byte> data)
+    private static (long Length, bool PadMissing) WellFormedChunks(ByteView data, long start)
     {
-        int end = 0;
+        long length = data.Length - start;
+        long end = 0;
         bool padMissing = false;
-        while (end + 8 <= data.Length && IsFourCc(data.Slice(end, 4)))
+        Span<byte> header = stackalloc byte[8];
+        while (end + 8 <= length)
         {
-            uint size = BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(end + 4, 4));
+            data.Read(start + end, header);
+            if (!IsFourCc(header[..4])) break;
+            uint size = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(4, 4));
             long next = end + 8L + size;
-            if (next > data.Length) break;
-            end = (int)next;
+            if (next > length) break;
+            end = next;
             if ((size & 1) != 0)
             {
                 // l'octet d'alignement manque parfois tout au bout du fichier
-                if (end < data.Length) end++;
+                if (end < length) end++;
                 else padMissing = true;
             }
         }
+        return (end, padMissing);
+    }
 
-        var chunks = new byte[end + (padMissing ? 1 : 0)];
-        data[..end].CopyTo(chunks);
-        return chunks;
+    /// <summary>Recopie une plage d'un état dans un flux, par morceaux d'1 Mio.</summary>
+    private static async Task CopyAsync(ByteView source, long offset, long count, Stream destination, CancellationToken ct)
+    {
+        if (count <= 0) return;
+        byte[] chunk = ArrayPool<byte>.Shared.Rent((int)Math.Min(ChunkSize, count));
+        try
+        {
+            for (long done = 0; done < count;)
+            {
+                int n = (int)Math.Min(Math.Min(ChunkSize, chunk.Length), count - done);
+                source.Read(offset + done, chunk.AsSpan(0, n));
+                await destination.WriteAsync(chunk.AsMemory(0, n), ct).ConfigureAwait(false);
+                done += n;
+            }
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(chunk);
+        }
     }
 
     private static bool IsFourCc(ReadOnlySpan<byte> id)
@@ -163,14 +193,14 @@ public static class WavExport
         return true;
     }
 
-    private static async Task WriteSanitizedAsync(FileBuffer buffer, int offset, int count, Stream destination, CancellationToken ct)
+    private static async Task WriteSanitizedAsync(FileBuffer buffer, long offset, long count, Stream destination, CancellationToken ct)
     {
-        byte[] chunk = ArrayPool<byte>.Shared.Rent(Math.Min(ChunkSize, Math.Max(count, 1)));
+        byte[] chunk = ArrayPool<byte>.Shared.Rent((int)Math.Min(ChunkSize, Math.Max(count, 1)));
         try
         {
-            for (int done = 0; done < count;)
+            for (long done = 0; done < count;)
             {
-                int n = Math.Min(Math.Min(ChunkSize, chunk.Length), count - done);
+                int n = (int)Math.Min(Math.Min(ChunkSize, chunk.Length), count - done);
                 CopySanitized(buffer, offset + done, chunk.AsSpan(0, n));
                 await destination.WriteAsync(chunk.AsMemory(0, n), ct).ConfigureAwait(false);
                 done += n;
@@ -182,10 +212,10 @@ public static class WavExport
         }
     }
 
-    // hors de la méthode async : un ReadOnlySpan n'y survit pas à un await
-    private static void CopySanitized(FileBuffer buffer, int offset, Span<byte> chunk)
+    // hors de la méthode async : un Span n'y survit pas à un await
+    private static void CopySanitized(FileBuffer buffer, long offset, Span<byte> chunk)
     {
-        buffer.Current.Slice(offset, chunk.Length).CopyTo(chunk);
+        buffer.Current.Read(offset, chunk);
         SanitizeFloat32(chunk);
     }
 }

@@ -28,18 +28,23 @@ export class Player {
   /** Boucle en vigueur, en fractions du signal. */
   readonly loop = signal<Range | null>(null);
 
-  /** Fournit une piste absente : le détruit n'est chargé qu'à la demande. */
-  provider?: (track: Track) => Promise<Blob | null>;
+  /**
+   * L'adresse d'une piste, telle qu'elle doit être lue maintenant : le
+   * détruit change d'adresse à chaque changement des octets.
+   */
+  provider?: (track: Track) => string | null;
   /** Une piste n'a pas pu être lue (en-tête audio détruit, fichier indécodable). */
   onUnreadable?: (track: Track) => void;
 
   private readonly tracks = new Map<Track, Loaded>();
   private raf = 0;
 
-  /** Pose une piste, prête à jouer à la position de la tête de lecture. */
-  setTrack(track: Track, audio: Blob): void {
+  /**
+   * Pose une piste, prête à jouer à la position de la tête de lecture. Le
+   * lecteur la lit en flux : il n'en charge que ce qu'il joue.
+   */
+  setTrack(track: Track, url: string): void {
     this.dispose(track);
-    const url = URL.createObjectURL(audio);
     const el = new Audio(url);
     el.addEventListener('ended', () => {
       // Boucle qui va jusqu'au bout du fichier : le navigateur s'arrête à la
@@ -62,6 +67,15 @@ export class Player {
     // Sans ce pause(), l'élément resterait « en lecture » sans rien jouer
     el.addEventListener('error', () => {
       el.pause();
+      if (this.tracks.get(track)?.el !== el) return;
+      // une adresse périmée (409) : la piste a changé depuis, on recharge
+      const fresh = this.provider?.(track);
+      if (fresh && fresh !== url) {
+        const resume = this.playing() === track;
+        this.setTrack(track, fresh);
+        if (resume) void this.play(track);
+        return;
+      }
       this.fail(track);
     });
     // la nouvelle piste rejoint la tête de lecture partagée
@@ -77,6 +91,11 @@ export class Player {
 
   has(track: Track): boolean {
     return this.tracks.has(track);
+  }
+
+  /** L'adresse que lit une piste, si elle est posée. */
+  url(track: Track): string | undefined {
+    return this.tracks.get(track)?.url;
   }
 
   /** Déplace la tête de lecture : les deux pistes restent alignées. */
@@ -157,8 +176,8 @@ export class Player {
 
   private async ensure(track: Track): Promise<boolean> {
     if (this.tracks.has(track)) return true;
-    const audio = await this.provider?.(track);
-    if (audio) this.setTrack(track, audio);
+    const url = this.provider?.(track);
+    if (url) this.setTrack(track, url);
     return this.tracks.has(track);
   }
 
@@ -214,8 +233,10 @@ export class Player {
   private dispose(track: Track): void {
     const loaded = this.tracks.get(track);
     if (!loaded) return;
-    loaded.el.pause();
-    URL.revokeObjectURL(loaded.url);
     this.tracks.delete(track);
+    loaded.el.pause();
+    // sans source, l'élément lâche la connexion qu'il tenait ouverte sur le flux
+    loaded.el.removeAttribute('src');
+    loaded.el.load();
   }
 }

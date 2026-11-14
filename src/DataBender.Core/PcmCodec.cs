@@ -10,7 +10,7 @@ public static class PcmCodec
     public static int FrameSize(WavFormat fmt) => BytesPerSample(fmt) * Math.Max(1, fmt.Channels);
 
     /// <summary>Nombre de frames réellement présentes dans le buffer.</summary>
-    public static int FrameCount(int dataLength, WavFormat fmt)
+    public static long FrameCount(long dataLength, WavFormat fmt)
     {
         int fs = FrameSize(fmt);
         return fs > 0 ? Math.Max(0, dataLength / fs) : 0;

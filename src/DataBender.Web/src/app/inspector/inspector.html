@@ -20,12 +20,12 @@
         <div scrap-prop label="Durée">{{ duration() }}</div>
       </dl>
       @if (file.truncated) {
-        <scrap-callout tone="warning">Tronqué au cap RAM ({{ file.maxMb }}&nbsp;Mo).</scrap-callout>
+        <scrap-callout tone="warning">Tronqué à la taille maximale ({{ file.maxMb }}&nbsp;Mo).</scrap-callout>
       }
     }
 
     <scrap-slider
-      label="Cap RAM"
+      label="Taille maximale"
       showValue
       unit="Mo"
       [min]="50"
@@ -34,8 +34,8 @@
       [(value)]="ws.maxMb"
     />
     <p class="note">
-      S'applique au prochain chargement. Coût mémoire réel&nbsp;: le double du cap (original et
-      version détruite).
+      S'applique au prochain chargement. Le fichier est copié sur le disque&nbsp;: il ne coûte
+      plus sa taille en mémoire.
     </p>
   </details>
 
