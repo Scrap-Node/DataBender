@@ -50,6 +50,11 @@ public static class Spectrogram
         var im = new float[FftSize];
         var mag = new float[FftSize / 2 + 1];
         var samples = new byte[FftSize * frameSize];
+        // Colonnes rapprochées (vue zoomée) : une fenêtre glissante d'1 Mio en sert
+        // plusieurs d'une seule lecture. Colonnes éloignées : une lecture chacune,
+        // de la seule fenêtre d'analyse.
+        bool dense = (double)frames / columns * frameSize < 256 * 1024;
+        using var window = dense ? new FrameWindow(data, wav.DataOffset, total, frameSize) : null;
 
         double nyquist = FrequencyScale.Nyquist(wav);
         double binHz = (double)wav.SampleRate / FftSize;
@@ -72,7 +77,8 @@ public static class Spectrogram
             // fenêtre centrée sur la colonne, bornée au fichier entier
             long center = viewFrom + (long)((c + 0.5) / columns * frames);
             long start = Math.Clamp(center - FftSize / 2, 0, Math.Max(0, total - FftSize));
-            data.Read(wav.DataOffset + start * frameSize, samples);
+            if (window is not null) window.Exactly(start, FftSize).CopyTo(samples);
+            else data.Read(wav.DataOffset + start * frameSize, samples);
 
             for (int i = 0; i < FftSize; i++)
             {

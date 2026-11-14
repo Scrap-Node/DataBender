@@ -55,6 +55,21 @@ internal sealed class FrameWindow : IDisposable
         return buffer.AsSpan((int)(frame - _start) * _frameSize, count * _frameSize);
     }
 
+    /// <summary>Exactement <paramref name="count"/> frames à partir de <paramref name="frame"/>, la fenêtre rechargée là s'il le faut.</summary>
+    public ReadOnlySpan<byte> Exactly(long frame, int count)
+    {
+        var buffer = _buffer ?? throw new ObjectDisposedException(nameof(FrameWindow));
+        if (count > _capacity) throw new ArgumentOutOfRangeException(nameof(count), "Plus de frames que la fenêtre n'en tient.");
+        if (frame < _start || frame + count > _start + _count)
+        {
+            int n = (int)Math.Min(_capacity, _frames - frame);
+            _view.Read(_firstByte + frame * _frameSize, buffer.AsSpan(0, n * _frameSize));
+            _start = frame;
+            _count = n;
+        }
+        return buffer.AsSpan((int)(frame - _start) * _frameSize, count * _frameSize);
+    }
+
     public void Dispose()
     {
         if (_buffer is null) return;
