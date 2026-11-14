@@ -37,26 +37,26 @@ public static class Waveform
         int channels = Math.Max(1, fmt.Channels);
         int frameSize = bytesPerSample * channels;
 
-        int dataStart = fmt.DataOffset;
-        int available = (int)Math.Max(0, Math.Min(fmt.DataLength, fullData.Length - dataStart));
-        int total = frameSize > 0 ? available / frameSize : 0;
+        long dataStart = fmt.DataOffset;
+        long available = Math.Max(0, Math.Min(fmt.DataLength, fullData.Length - dataStart));
+        long total = frameSize > 0 ? available / frameSize : 0;
         if (total <= 0) return WaveformData.Empty(buckets);
 
-        int from = (int)Math.Clamp(view.Start * total, 0, total - 1);
-        int to = (int)Math.Clamp(Math.Ceiling(view.End * total), from + 1, total);
-        int frames = to - from;
+        long from = (long)Math.Clamp(view.Start * total, 0, total - 1);
+        long to = (long)Math.Clamp(Math.Ceiling(view.End * total), from + 1, total);
+        long frames = to - from;
 
-        using var window = new FrameWindow(fullData, dataStart + (long)from * frameSize, frames, frameSize);
+        using var window = new FrameWindow(fullData, dataStart + from * frameSize, frames, frameSize);
         double framesPerBucket = (double)frames / buckets;
 
         for (int b = 0; b < buckets; b++)
         {
-            int f0 = (int)(b * framesPerBucket);
-            int f1 = b == buckets - 1 ? frames : (int)((b + 1) * framesPerBucket);
+            long f0 = (long)(b * framesPerBucket);
+            long f1 = b == buckets - 1 ? frames : (long)((b + 1) * framesPerBucket);
             if (f1 <= f0) f1 = Math.Min(f0 + 1, frames);
 
             float lo = float.MaxValue, hi = float.MinValue;
-            for (int f = f0; f < f1;)
+            for (long f = f0; f < f1;)
             {
                 var data = window.From(f, f1 - f, out int count);
                 for (int k = 0; k < count; k++)

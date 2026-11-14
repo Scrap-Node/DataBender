@@ -23,15 +23,16 @@ internal static class DataBenderApi
 
     private const long Mb = 1024L * 1024L;
 
-    /// <summary>Le cap par défaut, celui de <see cref="FileBuffer"/>.</summary>
-    internal static readonly int DefaultMaxMb = (int)(FileBuffer.DefaultMaxBytes / Mb);
+    /// <summary>La taille maximale proposée par défaut au chargement, en Mo.</summary>
+    internal const int DefaultMaxMb = 200;
 
     /// <summary>
-    /// La vraie limite d'indexation (<see cref="FileBuffer.MaxSupportedBytes"/>),
-    /// ramenée au multiple de 50 immédiatement inférieur pour tomber pile sur un
-    /// cran du curseur.
+    /// Le plafond du format : les tailles d'un WAV RIFF tiennent sur 32 bits,
+    /// soit 4 Gio en-tête compris, ramenés au multiple de 50 immédiatement
+    /// inférieur pour tomber pile sur un cran du curseur. Le buffer, lui, ne
+    /// plafonne plus rien : le fichier reste sur disque.
     /// </summary>
-    internal static readonly int MaxMbCeiling = (int)(FileBuffer.MaxSupportedBytes / Mb / 50 * 50);
+    internal const int MaxMbCeiling = 4050;
 
     public static void MapDataBenderApi(this IEndpointRouteBuilder app)
     {
@@ -60,6 +61,8 @@ internal static class DataBenderApi
     /// <summary>
     /// Corps = les octets du fichier, déjà coupés au cap par le navigateur ;
     /// <c>X-File-Size</c> = sa taille réelle, pour savoir s'il a été tronqué.
+    /// Le corps est copié dans le dossier de la session, sans passer en entier
+    /// par la mémoire (spec du buffer de DataGlitchCore, §10.1), puis ouvert.
     /// </summary>
     private static async Task<IResult> LoadAsync(HttpRequest request, SessionStore store, int? maxMb, CancellationToken ct)
     {
@@ -68,32 +71,44 @@ internal static class DataBenderApi
         long? size = long.TryParse(request.Headers["X-File-Size"], out long declared) ? declared : request.ContentLength;
         int mb = Math.Clamp(maxMb ?? DefaultMaxMb, 1, MaxMbCeiling);
 
-        // la place se fait avant de lire le corps, pas après : le nouveau fichier
-        // ne vient pas s'ajouter en mémoire aux trois qui y sont déjà
+        // la place se fait avant de copier le corps, pas après
         store.MakeRoom();
+        var (id, dir) = store.Reserve();
 
-        FileBuffer buffer;
+        FileBuffer? buffer = null;
+        Session session;
+        WavHeader header;
         try
         {
-            buffer = await FileBuffer.LoadAsync(name, request.Body, mb * Mb, size, ct);
+            string path = Path.Combine(dir, "source.wav");
+            var copy = await SourceFile.CopyAsync(request.Body, path, mb * Mb, ct);
+            bool truncated = copy.Truncated || size > copy.Length;
+            buffer = FileBuffer.Open(path, dir);
+
+            header = MediaProbe.Probe(buffer.Original);
+            if (header.Wav is null)
+            {
+                buffer.Dispose();
+                SessionStore.TryDelete(dir);
+                return Refused("Seul le WAV PCM est supporté. Ce fichier n'a pas pu être lu comme tel.");
+            }
+            session = store.Add(new Session(id, dir, name, buffer, header, truncated, mb));
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
+        catch (Exception ex)
         {
+            buffer?.Dispose();
+            SessionStore.TryDelete(dir);
+            if (ex is OperationCanceledException) throw;
             return Refused($"Chargement impossible : {ex.Message}");
         }
 
-        var header = MediaProbe.Probe(buffer.OriginalView);
-        if (header.Wav is null)
-            return Refused("Seul le WAV PCM est supporté. Ce fichier n'a pas pu être lu comme tel.");
-
-        var session = store.Add(buffer, header, mb);
         var w = session.Wav;
-        var overview = Waveform.Extract(buffer.OriginalView, w, OverviewBuckets, ViewWindow.Full);
+        var overview = Waveform.Extract(session.Buffer.Original, w, OverviewBuckets, ViewWindow.Full);
         var dto = new FileDto(
             session.Id,
-            buffer.FileName,
-            buffer.Length,
-            buffer.Truncated,
+            session.FileName,
+            session.Buffer.Length,
+            session.Truncated,
             mb,
             new FormatDto(w.SampleRate, w.Channels, w.BitsPerSample),
             header.Duration?.TotalSeconds ?? 0,
@@ -108,7 +123,7 @@ internal static class DataBenderApi
     /// <summary>Fenêtre minimale : sous ~64 frames, il n'y a plus rien à voir.</summary>
     private static double MinViewSpan(WavFormat w)
     {
-        int frames = PcmCodec.FrameCount(w.DataLength, w);
+        long frames = PcmCodec.FrameCount(w.DataLength, w);
         return frames > 0 ? Math.Max(ViewWindow.DefaultMinSpan, 64.0 / frames) : ViewWindow.DefaultMinSpan;
     }
 
@@ -123,14 +138,15 @@ internal static class DataBenderApi
         try
         {
             var w = s.Wav;
-            var original = Waveform.Extract(s.Buffer.OriginalView, w, Buckets, view);
-            var current = Waveform.Extract(s.Buffer.CurrentView, w, Buckets, view);
-            var spectro = Spectrogram.Compute(s.Buffer.CurrentView, w, SpectroColumns, SpectroRows, view);
+            var original = Waveform.Extract(s.Buffer.Original, w, Buckets, view);
+            var current = Waveform.Extract(s.Buffer.Current, w, Buckets, view);
+            var spectro = Spectrogram.Compute(s.Buffer.Current, w, SpectroColumns, SpectroRows, view);
 
-            // diff limitée à la fenêtre visible, alignée sur les courbes
-            int from = w.DataOffset + (int)(view.Start * w.DataLength);
-            int length = Math.Max(1, (int)(view.Span * w.DataLength));
-            var diff = DiffMap.Compute(s.Buffer.OriginalView, s.Buffer.CurrentView, Buckets, from, length);
+            // diff limitée à la fenêtre visible, alignée sur les courbes ; au-delà
+            // de 4 Mio par colonne, le cœur la lit dans ses compteurs
+            long from = w.DataOffset + (long)(view.Start * w.DataLength);
+            long length = Math.Max(1, (long)(view.Span * w.DataLength));
+            var diff = DiffMap.Compute(s.Buffer, Buckets, from, length);
 
             return Results.Ok(new ViewDto(
                 view.Start,
@@ -179,7 +195,8 @@ internal static class DataBenderApi
                 HighHz = Math.Max(req.BandLowHz, req.BandHighHz),
             };
 
-            var batch = AudioDestruction.BuildBatch(s.Buffer, options, band, s.Header);
+            // une passe sans écriture n'est pas appliquée : using supprime alors son segment
+            using var batch = AudioDestruction.BuildBatch(s.Buffer, options, band, s.Header);
             if (batch.EditCount == 0)
                 return Results.Ok(new PassResult(false, null, 0, 0, null, 0, 0, History(s)));
 
@@ -250,14 +267,16 @@ internal static class DataBenderApi
     }
 
     /// <summary>
-    /// Part du signal modifiée, sur le fichier entier. Calculée seulement quand
-    /// les octets changent : la refaire à chaque cran de zoom relirait tout le buffer.
+    /// Part du signal modifiée, sur le fichier entier, exacte : le journal la
+    /// tient tranche par tranche, et ne compare que les bords (§6.3). Elle ne
+    /// relit plus tout le signal à chaque passe ou annulation.
     /// </summary>
     private static HistoryDto History(Session s)
     {
         var w = s.Wav;
-        var whole = DiffMap.Compute(s.Buffer.OriginalView, s.Buffer.CurrentView, 1, w.DataOffset, w.DataLength);
-        double pct = whole.Length > 0 ? whole[0] * 100.0 : 0;
+        long changed = s.Journal.ChangedBytes(w.DataOffset, w.DataLength);
+        // même calcul qu'avant, en simple précision, pour afficher le même pourcentage
+        double pct = w.DataLength > 0 ? (float)changed / w.DataLength * 100.0 : 0;
         return new HistoryDto(s.Journal.History.Count, s.Journal.CanUndo, s.Journal.CanRedo, s.TotalChanged, pct, s.Version);
     }
 
@@ -292,13 +311,13 @@ internal static class DataBenderApi
         EntityTagHeaderValue tag;
         if (kind == "original")
         {
-            stream = new SessionStream(s, s.Buffer.OriginalView, version: null);
+            stream = new SessionStream(s, s.Buffer.Original, version: null);
             tag = new EntityTagHeaderValue("\"original\"");
         }
         else
         {
             if (v is int asked && asked != version) return StaleAudio();
-            stream = new SessionStream(s, s.Buffer.CurrentView, version);
+            stream = new SessionStream(s, s.Buffer.Current, version);
             tag = new EntityTagHeaderValue($"\"v{version}\"");
         }
 
@@ -322,7 +341,7 @@ internal static class DataBenderApi
         try
         {
             var disposition = new ContentDispositionHeaderValue("attachment");
-            disposition.SetHttpFileName(WavExport.FileName(s.Buffer.FileName, kind));
+            disposition.SetHttpFileName(WavExport.FileName(s.FileName, kind));
             response.ContentType = "audio/wav";
             response.ContentLength = WavExport.Length(s.Buffer, s.Wav, kind);
             response.Headers.ContentDisposition = disposition.ToString();
@@ -349,7 +368,7 @@ internal static class DataBenderApi
         if (store.Get(id) is not { } s) return Gone();
         if (!TryParseExport(format, out var kind)) return UnknownExport(format);
 
-        string? chosen = await dialog.AskAsync(WavExport.FileName(s.Buffer.FileName, kind), WavType, ct);
+        string? chosen = await dialog.AskAsync(WavExport.FileName(s.FileName, kind), WavType, ct);
         if (chosen is null) return Results.Ok(new SavedDto(false, null, null));
         string path = WavType.Complete(chosen);
 

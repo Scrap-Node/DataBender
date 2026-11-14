@@ -9,6 +9,10 @@ namespace DataBender.Core.Tests.Reference;
 // recopié tel quel (spec dataglitchcore-buffer, §13.1) : les lectures par
 // fenêtres doivent rendre exactement les mêmes résultats.
 
+// Depuis DataGlitchCore 0.4.0, WavFormat porte des offsets long : seules des
+// conversions en int, sans effet sur des fichiers de moins de 2 Gio, ont été
+// ajoutées pour que la copie compile.
+
 internal static class ReferenceWavExport
 {
     // multiple de 4 : un échantillon flottant n'est jamais coupé entre deux morceaux
@@ -42,9 +46,9 @@ internal static class ReferenceWavExport
         await destination.WriteAsync(layout.Header, ct).ConfigureAwait(false);
 
         if (IsFloat32(wav))
-            await WriteSanitizedAsync(buffer, wav.DataOffset, layout.DataLength, destination, ct).ConfigureAwait(false);
+            await WriteSanitizedAsync(buffer, (int)wav.DataOffset, layout.DataLength, destination, ct).ConfigureAwait(false);
         else
-            await buffer.WriteCurrentToAsync(destination, wav.DataOffset, layout.DataLength, ct).ConfigureAwait(false);
+            await buffer.WriteCurrentToAsync(destination, (int)wav.DataOffset, layout.DataLength, ct).ConfigureAwait(false);
 
         // pas de WriteByte : le corps d'une réponse Kestrel refuse les écritures synchrones
         if (layout.Pad) await destination.WriteAsync(new byte[1], ct).ConfigureAwait(false);
@@ -84,7 +88,7 @@ internal static class ReferenceWavExport
 
         // signal arrêté sur une frame entière : un fichier tronqué au cap peut couper un échantillon
         int blockAlign = Math.Max(1, wav.BitsPerSample / 8) * Math.Max(1, wav.Channels);
-        int dataLength = wav.DataLength - wav.DataLength % blockAlign;
+        int dataLength = (int)(wav.DataLength - wav.DataLength % blockAlign);
         bool pad = (dataLength & 1) != 0;
 
         // les chunks de queue commencent après le chunk "data" de l'original, octet d'alignement compris
@@ -92,10 +96,10 @@ internal static class ReferenceWavExport
         byte[] trailer = tail < original.Length ? WellFormedChunks(original[(int)tail..]) : [];
 
         // "RIFF" taille "WAVE" … "data" taille : tout ce qui précède les échantillons
-        byte[] header = original[..wav.DataOffset].ToArray();
+        byte[] header = original[..(int)wav.DataOffset].ToArray();
         long total = header.Length + dataLength + (pad ? 1 : 0) + trailer.Length;
         BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(4), (uint)(total - 8));
-        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(wav.DataOffset - 4), (uint)dataLength);
+        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan((int)wav.DataOffset - 4), (uint)dataLength);
 
         return new Layout(header, dataLength, pad, trailer);
     }

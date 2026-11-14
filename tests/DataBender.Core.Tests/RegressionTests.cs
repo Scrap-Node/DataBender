@@ -88,7 +88,7 @@ public class RegressionTests
 
     /// <summary>Fraction de fichier qui tombe pile sur l'octet <paramref name="offset"/>
     /// une fois multipliée par la longueur et tronquée (comme le moteur partagé).</summary>
-    private static double At(int offset, int length) => (offset + 0.5) / length;
+    private static double At(long offset, long length) => (offset + 0.5) / length;
 
     // ---- 2. zone : espace du signal (poignées) vs espace du fichier (moteur) ----
 
@@ -101,14 +101,14 @@ public class RegressionTests
         var data = Pcm16(Sine(rate, rate, 440, 0.5));
         var wav = RawWav(FmtBody(TagPcm, 1, rate, 16), data, chunkAfterData: Chunk("id3 ", data.Length, 0x55));
         var buf = FileBuffer.FromBytes("t.wav", wav);
-        var header = MediaProbe.Probe(buf.OriginalView);
+        var header = MediaProbe.Probe(buf.Original);
         var w = header.Wav!;
 
         var opts = new DestructionOptions { Operator = DestructionOperator.Xor, Density = 1, BlockSize = 64, Seed = 1, ProtectHeader = true };
         (opts.RegionStart, opts.RegionEnd) = header.ToFileRegion(0.4, 0.6, buf.Length, opts.ProtectHeader);
         var batch = AudioDestruction.BuildBatch(buf, opts, new BandSelection(), header);
 
-        int lo = w.DataOffset + (int)(0.4 * w.DataLength), hi = w.DataOffset + (int)(0.6 * w.DataLength);
+        long lo = w.DataOffset + (long)(0.4 * w.DataLength), hi = w.DataOffset + (long)(0.6 * w.DataLength);
         Assert.InRange(batch.FirstOffset, lo - 1, lo + 1);
         Assert.InRange(batch.LastOffset, hi - 1, hi + 1);
     }
@@ -120,18 +120,18 @@ public class RegressionTests
         var data = Pcm16(Sine(rate, rate, 440, 0.5));
         var wav = RawWav(FmtBody(TagPcm, 1, rate, 16), data, chunkAfterData: Chunk("LIST", 4000, 0x55));
         var buf = FileBuffer.FromBytes("t.wav", wav);
-        var header = MediaProbe.Probe(buf.OriginalView);
+        var header = MediaProbe.Probe(buf.Original);
         var w = header.Wav!;
 
         // zone = tout le FICHIER, au cas où un appelant passerait des fractions brutes
         var opts = new DestructionOptions { Operator = DestructionOperator.Fixed, FixedValue = 0xAB, Density = 1, BlockSize = 64, Seed = 1, ProtectHeader = true };
         var batch = AudioDestruction.BuildBatch(buf, opts, new BandSelection(), header);
 
-        Assert.NotEmpty(batch.Edits);
-        Assert.All(batch.Edits, e =>
+        Assert.NotEmpty(batch.Runs());
+        Assert.All(batch.Runs(), e =>
         {
-            Assert.True(e.Offset >= w.DataOffset, $"en-tête touché à {e.Offset}");
-            Assert.True(e.Offset + e.Length <= w.DataOffset + w.DataLength, $"chunk de queue touché à {e.Offset}");
+            Assert.True(e.Start >= w.DataOffset, $"en-tête touché à {e.Start}");
+            Assert.True(e.End <= w.DataOffset + w.DataLength, $"chunk de queue touché à {e.Start}");
         });
     }
 
@@ -141,7 +141,7 @@ public class RegressionTests
         // case décochée : comportement documenté conservé, en-tête destructible
         var data = Pcm16(Sine(8000, 800, 440, 0.5));
         var buf = FileBuffer.FromBytes("t.wav", RawWav(FmtBody(TagPcm, 1, 8000, 16), data));
-        var header = MediaProbe.Probe(buf.OriginalView);
+        var header = MediaProbe.Probe(buf.Original);
 
         var opts = new DestructionOptions { Operator = DestructionOperator.Fixed, FixedValue = 0xAB, Density = 1, BlockSize = 16, Seed = 1, ProtectHeader = false };
         (opts.RegionStart, opts.RegionEnd) = header.ToFileRegion(0, 1, buf.Length, opts.ProtectHeader);
@@ -163,10 +163,10 @@ public class RegressionTests
         var x = Sine(rate, rate * 2, 440, 0.5);
         var wav = RawWav(FmtBody(TagPcm, 1, rate, 16), Pcm16(x));
         var buf = FileBuffer.FromBytes("t.wav", wav);
-        var header = MediaProbe.Probe(buf.OriginalView);
+        var header = MediaProbe.Probe(buf.Original);
         var w = header.Wav!;
 
-        int block = 256, at = w.DataOffset + w.DataLength / 2;
+        int block = 256, at = (int)(w.DataOffset + w.DataLength / 2);
         var opts = new DestructionOptions
         {
             Operator = DestructionOperator.Zero, Density = 1, BlockSize = block, Seed = 3,
@@ -178,11 +178,11 @@ public class RegressionTests
         int n = 1 << 17;
         var re = new float[n];
         var im = new float[n];
-        var current = buf.CurrentView.ReadAll();
-        var original = buf.OriginalView.ReadAll();
+        var current = buf.Current.ReadAll();
+        var original = buf.Original.ReadAll();
         for (int i = 0; i < x.Length; i++)
         {
-            int off = w.DataOffset + 2 * i;
+            int off = (int)w.DataOffset + 2 * i;
             re[i] = (BinaryPrimitives.ReadInt16LittleEndian(current.AsSpan(off, 2))
                    - BinaryPrimitives.ReadInt16LittleEndian(original.AsSpan(off, 2))) / 32768f;
         }
@@ -207,7 +207,7 @@ public class RegressionTests
         const int rate = 44100;
         var wav = RawWav(FmtBody(TagPcm, 1, rate, 16), Pcm16(Sine(rate, rate * 4, 440, 0.9)));
         var buf = FileBuffer.FromBytes("t.wav", wav);
-        var header = MediaProbe.Probe(buf.OriginalView);
+        var header = MediaProbe.Probe(buf.Original);
         var w = header.Wav!;
 
         var opts = new DestructionOptions { Operator = DestructionOperator.Zero, Density = 0.004, BlockSize = 128, Seed = 7, RegionStart = 0.1, RegionEnd = 0.9 };
@@ -219,12 +219,13 @@ public class RegressionTests
         // la dégradation filtrée s'étale au plus d'une fenêtre FFT autour de chaque bloc
         int reach = BandFilter.FftSize * 2;
         int far = 0;
-        var before = buf.OriginalView.ReadAll();
-        var after = buf.CurrentView.ReadAll();
-        for (int off = w.DataOffset; off + 2 <= w.DataOffset + w.DataLength; off += 2)
+        var before = buf.Original.ReadAll();
+        var after = buf.Current.ReadAll();
+        var runs = raw.Runs().ToList();
+        for (int off = (int)w.DataOffset; off + 2 <= w.DataOffset + w.DataLength; off += 2)
         {
             if (before.AsSpan(off, 2).SequenceEqual(after.AsSpan(off, 2))) continue;
-            if (!raw.Edits.Any(e => off >= e.Offset - reach && off < e.Offset + e.Length + reach)) far++;
+            if (!runs.Any(e => off >= e.Start - reach && off < e.End + reach)) far++;
         }
         Assert.Equal(0, far);
     }

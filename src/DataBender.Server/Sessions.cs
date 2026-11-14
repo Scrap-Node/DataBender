@@ -6,22 +6,34 @@ using Microsoft.Extensions.Hosting;
 namespace DataBender.Server;
 
 /// <summary>
-/// Un fichier chargé et tout ce qui le suit : l'original, l'état courant, le
-/// journal des passes. Les requêtes d'un même fichier passent une à une par
-/// <see cref="Gate"/> : une passe ne doit pas écrire pendant qu'un rendu lit.
+/// Un fichier chargé et tout ce qui le suit : sa copie sur disque, l'état
+/// courant en segments, le journal des passes. Les requêtes d'un même
+/// fichier passent une à une par <see cref="Gate"/> : une passe ne doit pas
+/// écrire pendant qu'un rendu lit.
 /// </summary>
-public sealed class Session(FileBuffer buffer, WavHeader header, int maxMb)
+public sealed class Session(string id, string? directory, string fileName, FileBuffer buffer, WavHeader header, bool truncated, int maxMb) : IDisposable
 {
-    public string Id { get; } = Guid.NewGuid().ToString("N");
+    public string Id { get; } = id;
+
+    /// <summary>Le dossier de la session : la copie de l'upload, les segments. Null pour un fichier tenu en mémoire (tests).</summary>
+    public string? Directory { get; } = directory;
+
+    /// <summary>Le nom du fichier envoyé, pour l'affichage et l'export.</summary>
+    public string FileName { get; } = fileName;
+
     public FileBuffer Buffer { get; } = buffer;
     public WavHeader Header { get; } = header;
     public WavFormat Wav => Header.Wav!;
+
+    /// <summary>Le fichier dépassait la taille maximale et a été coupé à l'envoi.</summary>
+    public bool Truncated { get; } = truncated;
+
     public int MaxMb { get; } = maxMb;
     public OperationJournal Journal { get; } = new(buffer);
     public SemaphoreSlim Gate { get; } = new(1, 1);
 
     /// <summary>Octets modifiés par les passes en vigueur.</summary>
-    public int TotalChanged { get; set; }
+    public long TotalChanged { get; set; }
 
     /// <summary>
     /// Avance à chaque changement de l'état courant : le front s'en sert pour
@@ -30,14 +42,18 @@ public sealed class Session(FileBuffer buffer, WavHeader header, int maxMb)
     public int Version { get; set; }
 
     internal long LastUse { get; set; }
+
+    /// <summary>Lâche les fichiers ouverts du buffer ; le dossier, lui, part avec le store.</summary>
+    public void Dispose() => Buffer.Dispose();
 }
 
 /// <summary>
-/// Les fichiers chargés. Un fichier coûte deux fois sa taille en mémoire
-/// (original et état courant) : on n'en garde que quelques-uns, et on oublie
-/// ceux qu'on ne touche plus.
+/// Les fichiers chargés. Un fichier ne coûte plus sa taille en mémoire : sa
+/// copie et ses passes sont dans un dossier, sous <see cref="Root"/>. On n'en
+/// garde que quelques-uns, on oublie ceux qu'on ne touche plus, et leur
+/// dossier part avec eux.
 /// </summary>
-public sealed class SessionStore(TimeProvider time)
+public sealed class SessionStore(TimeProvider time) : IDisposable
 {
     public const int MaxSessions = 3;
     public static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(30);
@@ -45,14 +61,24 @@ public sealed class SessionStore(TimeProvider time)
     private readonly ConcurrentDictionary<string, Session> _sessions = new();
     private readonly Lock _evict = new();
 
+    /// <summary>Dossier de travail de ce process : un sous-dossier par fichier chargé.</summary>
+    public string Root { get; } = Path.Combine(Path.GetTempPath(), "DataBender", Guid.NewGuid().ToString("N")[..12]);
+
     public int Count => _sessions.Count;
+
+    /// <summary>Un dossier neuf pour le prochain fichier, et son identifiant.</summary>
+    public (string Id, string Directory) Reserve()
+    {
+        string id = Guid.NewGuid().ToString("N");
+        string dir = Path.Combine(Root, id);
+        System.IO.Directory.CreateDirectory(dir);
+        return (id, dir);
+    }
 
     /// <summary>
     /// Fait de la place pour un fichier de plus, AVANT de le charger : si le
-    /// store est plein, le moins récemment utilisé part tout de suite, et la
-    /// mémoire qu'il tenait est rendue au système avant la nouvelle
-    /// allocation. Sans ça, l'éviction n'avait lieu qu'à l'ajout, une fois le
-    /// nouveau fichier en mémoire à côté des trois autres.
+    /// store est plein, le moins récemment utilisé part tout de suite, dossier
+    /// compris.
     /// </summary>
     /// <returns>Le nombre de fichiers oubliés.</returns>
     public int MakeRoom()
@@ -63,20 +89,16 @@ public sealed class SessionStore(TimeProvider time)
             while (_sessions.Count >= MaxSessions)
             {
                 var oldest = _sessions.Values.MinBy(s => s.LastUse);
-                if (oldest is null || !_sessions.TryRemove(oldest.Id, out _)) break;
+                if (oldest is null || !Remove(oldest.Id)) break;
                 removed++;
             }
         }
-        // Un buffer, c'est deux tableaux de la taille du fichier, sur le tas des
-        // gros objets : sans collecte complète, ils restent alloués pendant que
-        // le suivant se charge. Une fois par chargement, au plus.
-        if (removed > 0) GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, blocking: true);
         return removed;
     }
 
-    public Session Add(FileBuffer buffer, WavHeader header, int maxMb)
+    public Session Add(Session session)
     {
-        var session = new Session(buffer, header, maxMb) { LastUse = time.GetTimestamp() };
+        session.LastUse = time.GetTimestamp();
         lock (_evict)
         {
             // Plein malgré MakeRoom (deux chargements en même temps) : le moins
@@ -85,7 +107,7 @@ public sealed class SessionStore(TimeProvider time)
             {
                 var oldest = _sessions.Values.MinBy(s => s.LastUse);
                 if (oldest is null) break;
-                _sessions.TryRemove(oldest.Id, out _);
+                Remove(oldest.Id);
             }
             _sessions[session.Id] = session;
         }
@@ -99,7 +121,16 @@ public sealed class SessionStore(TimeProvider time)
         return session;
     }
 
-    public bool Remove(string id) => _sessions.TryRemove(id, out _);
+    /// <summary>
+    /// Oublie un fichier : attend que sa requête en cours se termine, lâche ses
+    /// fichiers et supprime son dossier.
+    /// </summary>
+    public bool Remove(string id)
+    {
+        if (!_sessions.TryRemove(id, out var session)) return false;
+        Close(session);
+        return true;
+    }
 
     /// <summary>Oublie les fichiers restés sans requête plus longtemps que <see cref="IdleTimeout"/>.</summary>
     public int Sweep()
@@ -107,10 +138,48 @@ public sealed class SessionStore(TimeProvider time)
         int removed = 0;
         foreach (var session in _sessions.Values)
         {
-            if (time.GetElapsedTime(session.LastUse) > IdleTimeout && _sessions.TryRemove(session.Id, out _))
+            if (time.GetElapsedTime(session.LastUse) > IdleTimeout && Remove(session.Id))
                 removed++;
         }
         return removed;
+    }
+
+    /// <summary>À l'arrêt de l'application, tout le dossier de travail part.</summary>
+    public void Dispose()
+    {
+        foreach (var id in _sessions.Keys) Remove(id);
+        TryDelete(Root);
+    }
+
+    private static void Close(Session session)
+    {
+        // une passe ou une écoute en cours finit d'abord ; au-delà de 10 s, on n'attend plus
+        bool locked = session.Gate.Wait(TimeSpan.FromSeconds(10));
+        try
+        {
+            session.Dispose();
+        }
+        finally
+        {
+            if (locked) session.Gate.Release();
+        }
+        TryDelete(session.Directory);
+    }
+
+    /// <summary>Un dossier de travail, supprimé au mieux : sous Windows, un fichier encore ouvert l'en empêche.</summary>
+    public static void TryDelete(string? path)
+    {
+        if (path is null) return;
+        try
+        {
+            if (System.IO.Directory.Exists(path)) System.IO.Directory.Delete(path, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
     }
 }
 

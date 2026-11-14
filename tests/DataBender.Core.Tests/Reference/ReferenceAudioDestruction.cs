@@ -11,6 +11,10 @@ namespace DataBender.Core.Tests.Reference;
 // lieu du FileBuffer et des ByteEdit, qui disparaissent au lot 2.
 
 /// <summary>Une écriture : son offset, les octets d'avant, ceux d'après.</summary>
+// Depuis DataGlitchCore 0.4.0, WavFormat porte des offsets long : seules des
+// conversions en int, sans effet sur des fichiers de moins de 2 Gio, ont été
+// ajoutées pour que la copie compile.
+
 internal readonly record struct ReferenceEdit(int Offset, byte[] OldBytes, byte[] NewBytes)
 {
     public int Length => NewBytes.Length;
@@ -35,8 +39,8 @@ internal static class ReferenceAudioDestruction
         int frameSize = PcmCodec.FrameSize(wav);
         int bytesPerSample = PcmCodec.BytesPerSample(wav);
         int channels = Math.Max(1, wav.Channels);
-        int dataStart = wav.DataOffset;
-        int dataEnd = Math.Min(dataStart + wav.DataLength, current.Length);
+        int dataStart = (int)wav.DataOffset;
+        int dataEnd = (int)Math.Min(dataStart + wav.DataLength, current.Length);
 
         int spanStart = int.MaxValue, spanEnd = 0;
         foreach (var e in edits)

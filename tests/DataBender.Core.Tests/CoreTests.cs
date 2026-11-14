@@ -96,13 +96,12 @@ public class CoreTests
     [Fact]
     public void Batch_FirstOffset_Is_The_Earliest_Edit()
     {
-        var batch = new DestructionBatch("t", new[]
-        {
-            new ByteEdit(500, new byte[1], new byte[1]),
-            new ByteEdit(120, new byte[1], new byte[1]),
-            new ByteEdit(900, new byte[1], new byte[1]),
-        });
+        var buffer = FileBuffer.FromBytes("x", new byte[1000]);
+        using var builder = buffer.BeginPass();
+        foreach (int at in new[] { 120, 500, 900 }) builder.WriteDiff(at, [0], [1], mergeGap: 0);
+        using var batch = builder.Build("t");
         Assert.Equal(120, batch.FirstOffset);
+        Assert.Equal(901, batch.LastOffset);
     }
 
     // ---- Waveform / Spectrogram sur fenêtre zoomée (ViewWindow, partagé) ----
@@ -356,7 +355,7 @@ public class CoreTests
         // signal à deux tons ; on ne détruit que la bande haute
         var wav = BuildToneWav(new[] { 300f, 9000f });
         var buf = FileBuffer.FromBytes("t.wav", wav);
-        var header = MediaProbe.Probe(buf.OriginalView);
+        var header = MediaProbe.Probe(buf.Original);
         var journal = new OperationJournal(buf);
 
         var opts = new DestructionOptions { Seed = 3, Density = 1.0, BlockSize = 64, Operator = DestructionOperator.Xor, XorMask = 0x0F };
@@ -364,8 +363,8 @@ public class CoreTests
         journal.Apply(AudioDestruction.BuildBatch(buf, opts, band, header));
 
         var fmt = header.Wav!;
-        var before = ReadMono(buf.OriginalView.ReadAll(), fmt);
-        var after = ReadMono(buf.CurrentView.ReadAll(), fmt);
+        var before = ReadMono(buf.Original.ReadAll(), fmt);
+        var after = ReadMono(buf.Current.ReadAll(), fmt);
 
         double lowBefore = ToneEnergy(before, fmt.SampleRate, 300f);
         double lowAfter = ToneEnergy(after, fmt.SampleRate, 300f);
@@ -384,16 +383,16 @@ public class CoreTests
     {
         var wav = BuildToneWav(new[] { 440f, 5000f });
         var buf = FileBuffer.FromBytes("t.wav", wav);
-        var header = MediaProbe.Probe(buf.OriginalView);
+        var header = MediaProbe.Probe(buf.Original);
         var journal = new OperationJournal(buf);
         var opts = new DestructionOptions { Seed = 11, Density = 0.8, BlockSize = 128, Operator = DestructionOperator.Zero };
         var band = new BandSelection { LowHz = 2000, HighHz = 8000 };
 
         journal.Apply(AudioDestruction.BuildBatch(buf, opts, band, header));
-        Assert.NotEqual(buf.OriginalView.ReadAll(), buf.CurrentView.ReadAll());
+        Assert.NotEqual(buf.Original.ReadAll(), buf.Current.ReadAll());
 
         journal.Undo();
-        Assert.Equal(buf.OriginalView.ReadAll(), buf.CurrentView.ReadAll());
+        Assert.Equal(buf.Original.ReadAll(), buf.Current.ReadAll());
     }
 
     [Fact]
@@ -401,7 +400,7 @@ public class CoreTests
     {
         var wav = BuildToneWav(new[] { 440f });
         var buf = FileBuffer.FromBytes("t.wav", wav);
-        var header = MediaProbe.Probe(buf.OriginalView);
+        var header = MediaProbe.Probe(buf.Original);
         double nyquist = FrequencyScale.Nyquist(header.Wav!);
         var opts = new DestructionOptions { Seed = 5, Density = 1.0, BlockSize = 32, Operator = DestructionOperator.Fixed, FixedValue = 0xAB };
         var band = new BandSelection { LowHz = FrequencyScale.MinHz, HighHz = nyquist };
@@ -409,7 +408,7 @@ public class CoreTests
 
         var batch = AudioDestruction.BuildBatch(buf, opts, band, header);
         // sur toute la bande on reste en databending pur : les octets valent la valeur fixe
-        Assert.All(batch.Edits, e => Assert.All(e.NewBytes, b => Assert.Equal(0xAB, b)));
+        Assert.All(batch.Writes(), e => Assert.All(e.New, b => Assert.Equal(0xAB, b)));
     }
 
     /// <summary>WAV mono 16 bits contenant la somme des fréquences données.</summary>
@@ -428,10 +427,10 @@ public class CoreTests
     private static float[] ReadMono(ReadOnlySpan<byte> data, WavFormat fmt)
     {
         int frameSize = PcmCodec.FrameSize(fmt);
-        int frames = PcmCodec.FrameCount(Math.Min(fmt.DataLength, data.Length - fmt.DataOffset), fmt);
+        int frames = (int)PcmCodec.FrameCount(Math.Min(fmt.DataLength, data.Length - fmt.DataOffset), fmt);
         var outp = new float[frames];
         for (int i = 0; i < frames; i++)
-            outp[i] = PcmCodec.Read(data.Slice(fmt.DataOffset + i * frameSize, PcmCodec.BytesPerSample(fmt)), fmt);
+            outp[i] = PcmCodec.Read(data.Slice((int)fmt.DataOffset + i * frameSize, PcmCodec.BytesPerSample(fmt)), fmt);
         return outp;
     }
 

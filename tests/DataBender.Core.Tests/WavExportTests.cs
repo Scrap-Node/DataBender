@@ -18,7 +18,7 @@ public class WavExportTests
 
         var bytes = await ExportAsync(buffer, WavExportKind.Raw);
 
-        Assert.Equal(buffer.CurrentView.ReadAll(), bytes);
+        Assert.Equal(buffer.Current.ReadAll(), bytes);
     }
 
     // ---------- réparé ----------
@@ -43,7 +43,7 @@ public class WavExportTests
         var bytes = await ExportAsync(buffer, WavExportKind.Repaired);
 
         Assert.Equal(wav.AsSpan(0, 44).ToArray(), bytes.AsSpan(0, 44).ToArray());
-        Assert.Equal(buffer.CurrentView.ReadAll()[44..], bytes.AsSpan(44).ToArray());
+        Assert.Equal(buffer.Current.ReadAll()[44..], bytes.AsSpan(44).ToArray());
         Assert.NotNull(MediaProbe.Probe(bytes.View()).Wav);
     }
 
@@ -52,8 +52,8 @@ public class WavExportTests
     {
         // 16 bits stéréo : 4 octets par frame. Coupé à 44 + 1001 octets, en pleine frame.
         var wav = Wav(Fmt(1, 2, 8000, 16), Pcm16(2000));
-        var buffer = FileBuffer.Load("essai.wav", new MemoryStream(wav), maxBytes: 44 + 1001);
-        Assert.True(buffer.Truncated);
+        // la copie de l'upload, coupée au cap
+        var buffer = FileBuffer.FromBytes("essai.wav", wav[..(44 + 1001)]);
 
         var bytes = await ExportAsync(buffer, WavExportKind.Repaired);
 
@@ -159,7 +159,7 @@ public class WavExportTests
     /// <summary>Exporte, et vérifie au passage que la taille annoncée est la taille écrite.</summary>
     private static async Task<byte[]> ExportAsync(FileBuffer buffer, WavExportKind kind)
     {
-        var wav = MediaProbe.Probe(buffer.OriginalView).Wav!;
+        var wav = MediaProbe.Probe(buffer.Original).Wav!;
         using var output = new MemoryStream();
         await WavExport.WriteAsync(buffer, wav, kind, output);
         Assert.Equal(WavExport.Length(buffer, wav, kind), output.Length);
@@ -171,9 +171,7 @@ public class WavExportTests
     /// <summary>Écrit dans l'état courant, comme le ferait une passe.</summary>
     private static void Destroy(FileBuffer buffer, int offset, byte[] bytes)
     {
-        var old = new byte[bytes.Length];
-        buffer.CurrentView.Read(offset, old);
-        new OperationJournal(buffer).Apply(new DestructionBatch("test", [new ByteEdit(offset, old, bytes)]));
+        buffer.Write(offset, bytes);
     }
 
     private static byte[] Fmt(ushort tag, int channels, int rate, int bits)

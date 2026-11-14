@@ -9,6 +9,10 @@ namespace DataBender.Core.Tests.Reference;
 // recopié tel quel (spec dataglitchcore-buffer, §13.1) : les lectures par
 // fenêtres doivent rendre exactement les mêmes résultats.
 
+// Depuis DataGlitchCore 0.4.0, WavFormat porte des offsets long : seules des
+// conversions en int, sans effet sur des fichiers de moins de 2 Gio, ont été
+// ajoutées pour que la copie compile.
+
 internal static class ReferenceMediaProbe
 {
     public static WavHeader Probe(ReadOnlySpan<byte> data)
@@ -116,8 +120,8 @@ internal static class ReferenceWaveform
         int channels = Math.Max(1, fmt.Channels);
         int frameSize = bytesPerSample * channels;
 
-        int dataStart = fmt.DataOffset;
-        int available = Math.Max(0, Math.Min(fmt.DataLength, fullData.Length - dataStart));
+        int dataStart = (int)fmt.DataOffset;
+        int available = (int)Math.Max(0, Math.Min(fmt.DataLength, fullData.Length - dataStart));
         int total = frameSize > 0 ? available / frameSize : 0;
         if (total <= 0) return WaveformData.Empty(buckets);
 
@@ -167,8 +171,8 @@ internal static class ReferenceSpectrogram
         rows = Math.Max(1, rows);
 
         int frameSize = PcmCodec.FrameSize(wav);
-        int available = Math.Max(0, Math.Min(wav.DataLength, data.Length - wav.DataOffset));
-        int total = PcmCodec.FrameCount(available, wav);
+        int available = (int)Math.Max(0, Math.Min(wav.DataLength, data.Length - wav.DataOffset));
+        int total = (int)PcmCodec.FrameCount(available, wav);
         if (total < FftSize) return SpectrogramData.Empty(columns, rows);
 
         // La fenêtre d'analyse déborde forcément des bords de la vue : on la laisse
@@ -208,7 +212,7 @@ internal static class ReferenceSpectrogram
 
             for (int i = 0; i < FftSize; i++)
             {
-                int off = wav.DataOffset + (start + i) * frameSize;
+                int off = (int)wav.DataOffset + (start + i) * frameSize;
                 float sum = 0f;
                 for (int ch = 0; ch < channels; ch++)
                     sum += PcmCodec.Read(data.Slice(off + ch * bytesPerSample, bytesPerSample), wav);

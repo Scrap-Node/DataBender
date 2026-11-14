@@ -7,7 +7,7 @@ namespace DataBender.Core;
 public static class Playback
 {
     /// <summary>Position, en secondes, de l'octet <paramref name="offset"/> dans le signal.</summary>
-    public static double OffsetToSeconds(WavFormat wav, int offset)
+    public static double OffsetToSeconds(WavFormat wav, long offset)
     {
         int bytesPerSecond = wav.SampleRate * Math.Max(1, wav.Channels) * Math.Max(1, wav.BitsPerSample / 8);
         if (bytesPerSecond <= 0) return 0;
@@ -19,14 +19,14 @@ public static class Playback
     /// le premier octet détruit. Ne descend jamais sous 0 : si la destruction commence
     /// plus tôt que le pré-roll demandé, on démarre au début du fichier.
     /// </summary>
-    public static double PreRollPosition(WavFormat wav, int firstDestroyedOffset, double preRollSeconds)
+    public static double PreRollPosition(WavFormat wav, long firstDestroyedOffset, double preRollSeconds)
     {
         double start = OffsetToSeconds(wav, firstDestroyedOffset);
         return Math.Max(0, start - Math.Max(0, preRollSeconds));
     }
 
     /// <summary>La même position, exprimée en fraction [0, 1] de la durée totale.</summary>
-    public static double PreRollFraction(WavFormat wav, int firstDestroyedOffset, double preRollSeconds, double totalSeconds)
+    public static double PreRollFraction(WavFormat wav, long firstDestroyedOffset, double preRollSeconds, double totalSeconds)
     {
         if (totalSeconds <= 0) return 0;
         double pos = PreRollPosition(wav, firstDestroyedOffset, preRollSeconds);
@@ -42,7 +42,7 @@ public static class Playback
     /// courte pour être entendue, et bornée à la fin du fichier.
     /// </summary>
     public static (double Start, double End) LoopFraction(
-        WavFormat wav, int firstDestroyedOffset, int lastDestroyedOffset, double preRollSeconds, double totalSeconds)
+        WavFormat wav, long firstDestroyedOffset, long lastDestroyedOffset, double preRollSeconds, double totalSeconds)
     {
         if (totalSeconds <= 0) return (0, 1);
 

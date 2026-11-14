@@ -52,7 +52,7 @@ public sealed class ReaderOracleTests
     {
         var buffer = FileBuffer.FromBytes("essai.wav", (byte[])bytes.Clone());
 
-        var header = MediaProbe.Probe(buffer.OriginalView);
+        var header = MediaProbe.Probe(buffer.Original);
         Assert.Equal(ReferenceMediaProbe.Probe(bytes), header);
         if (header.Wav is not WavFormat wav) return;
 
@@ -67,19 +67,19 @@ public sealed class ReaderOracleTests
             ProtectHeader = rng.Next(4) != 0,
         };
         journal.Apply(DestructionEngine.BuildBatch(buffer, options, header.ToMask(options.ProtectHeader)));
-        var current = buffer.CurrentView.ReadAll();
+        var current = buffer.Current.ReadAll();
 
         for (int k = 0; k < 3; k++)
         {
             var view = RandomView(rng);
             int buckets = rng.Next(1, 700);
-            AssertSame(ReferenceWaveform.Extract(bytes, wav, buckets, view), Waveform.Extract(buffer.OriginalView, wav, buckets, view));
-            AssertSame(ReferenceWaveform.Extract(current, wav, buckets, view), Waveform.Extract(buffer.CurrentView, wav, buckets, view));
+            AssertSame(ReferenceWaveform.Extract(bytes, wav, buckets, view), Waveform.Extract(buffer.Original, wav, buckets, view));
+            AssertSame(ReferenceWaveform.Extract(current, wav, buckets, view), Waveform.Extract(buffer.Current, wav, buckets, view));
 
             int columns = rng.Next(1, 60), rows = rng.Next(1, 70);
             Assert.Equal(
                 ReferenceSpectrogram.Compute(current, wav, columns, rows, view).Cells,
-                Spectrogram.Compute(buffer.CurrentView, wav, columns, rows, view).Cells);
+                Spectrogram.Compute(buffer.Current, wav, columns, rows, view).Cells);
         }
 
         var reference = new ReferenceBytes(bytes, current);
@@ -96,19 +96,72 @@ public sealed class ReaderOracleTests
         // une passe confinée à une bande : mêmes plages, mêmes octets
         var band = new BandSelection { LowHz = rng.NextDouble() * 2000, HighHz = 2000 + rng.NextDouble() * 6000 };
         var pass = new DestructionOptions { Operator = DestructionOperator.Xor, Density = 0.2, BlockSize = rng.Next(4, 200), Seed = rng.Next(), ProtectHeader = true };
-        var raw = DestructionEngine.BuildBatch(buffer, pass, header.ToMask(true));
-        var confined = AudioDestruction.BuildBatch(buffer, pass, band, header);
-        IReadOnlyList<ReferenceEdit> expectedEdits = band.RestrictsFrequency(FrequencyScale.Nyquist(wav))
-            ? ReferenceAudioDestruction.ConfineToBand(current, wav, raw.Edits.Select(e => new ReferenceEdit(e.Offset, e.OldBytes, e.NewBytes)).ToList(), band)
-            : raw.Edits.Select(e => new ReferenceEdit(e.Offset, e.OldBytes, e.NewBytes)).ToList();
-        Assert.Equal(expectedEdits.Count, confined.EditCount);
-        for (int i = 0; i < expectedEdits.Count; i++)
+        using var raw = DestructionEngine.BuildBatch(buffer, pass, header.ToMask(true));
+        using var confined = AudioDestruction.BuildBatch(buffer, pass, band, header);
+        // la référence ne se sert des écritures brutes que pour l'étendue et l'après : les plages du segment y suffisent
+        var rawWrites = raw.Writes().Select(w => new ReferenceEdit((int)w.Offset, w.Old, w.New)).ToList();
+        if (band.RestrictsFrequency(FrequencyScale.Nyquist(wav)) && raw.EditCount > 0)
         {
-            var e = expectedEdits[i];
-            var a = confined.Edits[i];
-            Assert.True(e.Offset == a.Offset && e.OldBytes.AsSpan().SequenceEqual(a.OldBytes) && e.NewBytes.AsSpan().SequenceEqual(a.NewBytes),
-                $"plage {i} différente : attendue à {e.Offset} ({e.Length} o), obtenue à {a.Offset} ({a.Length} o)");
+            var expectedEdits = ReferenceAudioDestruction.ConfineToBand(current, wav, rawWrites, band);
+            var actual = confined.Writes();
+            Assert.Equal(expectedEdits.Count, actual.Count);
+            Assert.Equal(expectedEdits.Count, confined.EditCount);
+            for (int i = 0; i < expectedEdits.Count; i++)
+            {
+                var e = expectedEdits[i];
+                var a = actual[i];
+                Assert.True(e.Offset == a.Offset && e.OldBytes.AsSpan().SequenceEqual(a.Old) && e.NewBytes.AsSpan().SequenceEqual(a.New),
+                    $"plage {i} différente : attendue à {e.Offset} ({e.Length} o), obtenue à {a.Offset} ({a.New.Length} o)");
+            }
         }
+        else
+        {
+            // toute la bande : la passe brute, telle quelle
+            Assert.Equal(raw.EditCount, confined.EditCount);
+            Assert.Equal(raw.After.ReadAll(), confined.After.ReadAll());
+        }
+    }
+
+    [Theory]
+    [InlineData(1, 1)]
+    [InlineData(2, 2)]
+    public void ConfineToBand_Gives_The_Same_Bytes_Across_Several_Slices(int seed, int channels)
+    {
+        // 1,5 million de frames : l'étendue de la passe couvre trois tranches de 2^19 frames, marges comprises
+        const int frames = 1_500_000, rate = 44100;
+        var rng = new Random(seed);
+        int frameSize = 2 * channels;
+        var wav = new byte[44 + frames * frameSize];
+        "RIFF"u8.CopyTo(wav);
+        BitConverter.GetBytes(36 + frames * frameSize).CopyTo(wav, 4);
+        "WAVEfmt "u8.CopyTo(wav.AsSpan(8));
+        BitConverter.GetBytes(16).CopyTo(wav, 16);
+        BitConverter.GetBytes((short)1).CopyTo(wav, 20);
+        BitConverter.GetBytes((short)channels).CopyTo(wav, 22);
+        BitConverter.GetBytes(rate).CopyTo(wav, 24);
+        BitConverter.GetBytes(rate * frameSize).CopyTo(wav, 28);
+        BitConverter.GetBytes((short)frameSize).CopyTo(wav, 32);
+        BitConverter.GetBytes((short)16).CopyTo(wav, 34);
+        "data"u8.CopyTo(wav.AsSpan(36));
+        BitConverter.GetBytes(frames * frameSize).CopyTo(wav, 40);
+        for (int i = 44; i + 2 <= wav.Length; i += 2)
+            BitConverter.GetBytes((short)(8000 * Math.Sin(i * 0.003) + rng.Next(-300, 300))).CopyTo(wav, i);
+
+        var buffer = FileBuffer.FromBytes("long.wav", (byte[])wav.Clone());
+        var header = MediaProbe.Probe(buffer.Original);
+        var band = new BandSelection { LowHz = 500, HighHz = 3000 };
+        var pass = new DestructionOptions { Operator = DestructionOperator.Xor, Density = 0.002, BlockSize = 64, Seed = seed, ProtectHeader = true };
+
+        using var raw = DestructionEngine.BuildBatch(buffer, pass, header.ToMask(true));
+        using var confined = AudioDestruction.BuildBatch(buffer, pass, band, header);
+        Assert.True(raw.LastOffset - raw.FirstOffset > 2L * (1 << 19) * frameSize, "l'étendue doit couvrir plusieurs tranches");
+
+        var rawWrites = raw.Writes().Select(w => new ReferenceEdit((int)w.Offset, w.Old, w.New)).ToList();
+        var expected = ReferenceAudioDestruction.ConfineToBand(wav, header.Wav!, rawWrites, band);
+        var actual = confined.Writes();
+        Assert.Equal(expected.Count, actual.Count);
+        for (int i = 0; i < expected.Count; i++)
+            Assert.True(expected[i].Offset == actual[i].Offset && expected[i].NewBytes.AsSpan().SequenceEqual(actual[i].New), $"plage {i} différente");
     }
 
     private static ViewWindow RandomView(Random rng) => rng.Next(4) switch

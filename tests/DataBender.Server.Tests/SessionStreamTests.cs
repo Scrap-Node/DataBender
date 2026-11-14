@@ -7,14 +7,14 @@ namespace DataBender.Server.Tests;
 public sealed class SessionStreamTests
 {
     private static Session NewSession(byte[] bytes) =>
-        new(FileBuffer.FromBytes("a.wav", bytes), WavHeader.Unsupported(bytes.Length), 200);
+        new(Guid.NewGuid().ToString("N"), null, "a.wav", FileBuffer.FromBytes("a.wav", bytes), WavHeader.Unsupported(bytes.Length), truncated: false, 200);
 
     [Fact]
     public void Stream_StopsWhenTheStateChangesUnderIt()
     {
         var bytes = Enumerable.Range(0, 64).Select(i => (byte)i).ToArray();
         var session = NewSession(bytes);
-        using var stream = new SessionStream(session, session.Buffer.CurrentView, session.Version);
+        using var stream = new SessionStream(session, session.Buffer.Current, session.Version);
         var chunk = new byte[16];
 
         Assert.Equal(16, stream.Read(chunk, 0, 16));
@@ -26,7 +26,7 @@ public sealed class SessionStreamTests
     public async Task Stream_WaitsForTheSessionLock()
     {
         var session = NewSession(new byte[64]);
-        using var stream = new SessionStream(session, session.Buffer.OriginalView, version: null);
+        using var stream = new SessionStream(session, session.Buffer.Original, version: null);
 
         await session.Gate.WaitAsync();
         var read = stream.ReadAsync(new byte[8]).AsTask();
@@ -42,7 +42,7 @@ public sealed class SessionStreamTests
     {
         var bytes = Enumerable.Range(0, 64).Select(i => (byte)i).ToArray();
         var session = NewSession(bytes);
-        using var stream = new SessionStream(session, session.Buffer.OriginalView, version: null);
+        using var stream = new SessionStream(session, session.Buffer.Original, version: null);
 
         Assert.True(stream.CanSeek);
         Assert.Equal(64, stream.Length);

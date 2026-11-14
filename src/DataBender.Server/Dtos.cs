@@ -2,7 +2,7 @@ using DataGlitchCore.Core;
 
 namespace DataBender.Server;
 
-/// <summary>Bornes du cap RAM proposé au chargement, en Mo.</summary>
+/// <summary>Bornes de la taille maximale proposée au chargement, en Mo.</summary>
 public sealed record LimitsDto(int DefaultMaxMb, int MaxMbCeiling);
 
 public sealed record FormatDto(int SampleRate, int Channels, int BitsPerSample);
@@ -14,7 +14,7 @@ public sealed record WaveDto(float[] Min, float[] Max);
 public sealed record SpectroDto(byte[] Cells, int Columns, int Rows);
 
 /// <summary>État du journal, renvoyé après chaque changement des octets.</summary>
-public sealed record HistoryDto(int Passes, bool CanUndo, bool CanRedo, int TotalChanged, double ChangedPct, int Version);
+public sealed record HistoryDto(int Passes, bool CanUndo, bool CanRedo, long TotalChanged, double ChangedPct, int Version);
 
 /// <summary>Un fichier tout juste chargé.</summary>
 public sealed record FileDto(
@@ -25,7 +25,7 @@ public sealed record FileDto(
     int MaxMb,
     FormatDto Format,
     double DurationSeconds,
-    int PayloadStart,
+    long PayloadStart,
     double Nyquist,
     double MinViewSpan,
     WaveDto Overview,
@@ -60,8 +60,8 @@ public sealed record RangeDto(double Start, double End);
 public sealed record PassResult(
     bool Applied,
     string? Label,
-    int EditCount,
-    int BytesChanged,
+    long EditCount,
+    long BytesChanged,
     RangeDto? Loop,
     double Seek,
     double SeekSeconds,

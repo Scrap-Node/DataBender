@@ -76,7 +76,7 @@ public static class WavExport
 
         // pas de WriteByte : le corps d'une réponse Kestrel refuse les écritures synchrones
         if (layout.Pad) await destination.WriteAsync(new byte[1], ct).ConfigureAwait(false);
-        await CopyAsync(buffer.OriginalView, layout.TrailerStart, layout.TrailerLength, destination, ct).ConfigureAwait(false);
+        await CopyAsync(buffer.Original, layout.TrailerStart, layout.TrailerLength, destination, ct).ConfigureAwait(false);
         if (layout.TrailerPadMissing) await destination.WriteAsync(new byte[1], ct).ConfigureAwait(false);
     }
 
@@ -106,18 +106,18 @@ public static class WavExport
     /// d'alignement, chunks de queue (recopiés de l'original, plus l'octet
     /// d'alignement qui leur manquait parfois tout au bout du fichier).
     /// </summary>
-    private sealed record Layout(byte[] Header, int DataLength, bool Pad, long TrailerStart, long TrailerLength, bool TrailerPadMissing)
+    private sealed record Layout(byte[] Header, long DataLength, bool Pad, long TrailerStart, long TrailerLength, bool TrailerPadMissing)
     {
         public long Length => Header.Length + DataLength + (Pad ? 1 : 0) + TrailerLength + (TrailerPadMissing ? 1 : 0);
     }
 
     private static Layout Repair(FileBuffer buffer, WavFormat wav)
     {
-        var original = buffer.OriginalView;
+        var original = buffer.Original;
 
         // signal arrêté sur une frame entière : un fichier tronqué au cap peut couper un échantillon
         int blockAlign = Math.Max(1, wav.BitsPerSample / 8) * Math.Max(1, wav.Channels);
-        int dataLength = wav.DataLength - wav.DataLength % blockAlign;
+        long dataLength = wav.DataLength - wav.DataLength % blockAlign;
         bool pad = (dataLength & 1) != 0;
 
         // les chunks de queue commencent après le chunk "data" de l'original, octet d'alignement compris
@@ -125,11 +125,11 @@ public static class WavExport
         var (trailerLength, padMissing) = tail < original.Length ? WellFormedChunks(original, tail) : (0, false);
 
         // "RIFF" taille "WAVE" … "data" taille : tout ce qui précède les échantillons
-        var header = new byte[wav.DataOffset];
+        var header = new byte[(int)wav.DataOffset];
         original.Read(0, header);
         long total = header.Length + dataLength + (pad ? 1 : 0) + trailerLength + (padMissing ? 1 : 0);
         BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(4), (uint)(total - 8));
-        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(wav.DataOffset - 4), (uint)dataLength);
+        BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan((int)wav.DataOffset - 4), (uint)dataLength);
 
         return new Layout(header, dataLength, pad, tail, trailerLength, padMissing);
     }
@@ -193,14 +193,14 @@ public static class WavExport
         return true;
     }
 
-    private static async Task WriteSanitizedAsync(FileBuffer buffer, int offset, int count, Stream destination, CancellationToken ct)
+    private static async Task WriteSanitizedAsync(FileBuffer buffer, long offset, long count, Stream destination, CancellationToken ct)
     {
-        byte[] chunk = ArrayPool<byte>.Shared.Rent(Math.Min(ChunkSize, Math.Max(count, 1)));
+        byte[] chunk = ArrayPool<byte>.Shared.Rent((int)Math.Min(ChunkSize, Math.Max(count, 1)));
         try
         {
-            for (int done = 0; done < count;)
+            for (long done = 0; done < count;)
             {
-                int n = Math.Min(Math.Min(ChunkSize, chunk.Length), count - done);
+                int n = (int)Math.Min(Math.Min(ChunkSize, chunk.Length), count - done);
                 CopySanitized(buffer, offset + done, chunk.AsSpan(0, n));
                 await destination.WriteAsync(chunk.AsMemory(0, n), ct).ConfigureAwait(false);
                 done += n;
@@ -213,9 +213,9 @@ public static class WavExport
     }
 
     // hors de la méthode async : un Span n'y survit pas à un await
-    private static void CopySanitized(FileBuffer buffer, int offset, Span<byte> chunk)
+    private static void CopySanitized(FileBuffer buffer, long offset, Span<byte> chunk)
     {
-        buffer.CurrentView.Read(offset, chunk);
+        buffer.Current.Read(offset, chunk);
         SanitizeFloat32(chunk);
     }
 }

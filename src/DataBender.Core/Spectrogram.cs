@@ -33,16 +33,16 @@ public static class Spectrogram
         rows = Math.Max(1, rows);
 
         int frameSize = PcmCodec.FrameSize(wav);
-        int available = (int)Math.Max(0, Math.Min(wav.DataLength, data.Length - wav.DataOffset));
-        int total = PcmCodec.FrameCount(available, wav);
+        long available = Math.Max(0, Math.Min(wav.DataLength, data.Length - wav.DataOffset));
+        long total = PcmCodec.FrameCount(available, wav);
         if (total < FftSize) return SpectrogramData.Empty(columns, rows);
 
         // La fenêtre d'analyse déborde forcément des bords de la vue : on la laisse
         // puiser dans le reste du fichier plutôt que de coller du silence, sinon les
         // colonnes extrêmes s'assombrissent à chaque zoom.
-        int viewFrom = (int)Math.Clamp(view.Start * total, 0, total - 1);
-        int viewTo = (int)Math.Clamp(Math.Ceiling(view.End * total), viewFrom + 1, total);
-        int frames = viewTo - viewFrom;
+        long viewFrom = (long)Math.Clamp(view.Start * total, 0, total - 1);
+        long viewTo = (long)Math.Clamp(Math.Ceiling(view.End * total), viewFrom + 1, total);
+        long frames = viewTo - viewFrom;
 
         var cells = new byte[columns * rows];
         var win = Fft.Hann(FftSize);
@@ -71,8 +71,8 @@ public static class Spectrogram
         {
             // fenêtre centrée sur la colonne, bornée au fichier entier
             long center = viewFrom + (long)((c + 0.5) / columns * frames);
-            int start = (int)Math.Clamp(center - FftSize / 2, 0, Math.Max(0, total - FftSize));
-            data.Read(wav.DataOffset + (long)start * frameSize, samples);
+            long start = Math.Clamp(center - FftSize / 2, 0, Math.Max(0, total - FftSize));
+            data.Read(wav.DataOffset + start * frameSize, samples);
 
             for (int i = 0; i < FftSize; i++)
             {

@@ -14,10 +14,12 @@ public sealed class SessionStoreTests
         public void Advance(TimeSpan by) => _ticks += by.Ticks;
     }
 
-    private static (FileBuffer, WavHeader) File()
+    /// <summary>Une session avec son dossier, le buffer tenu en mémoire.</summary>
+    private static Session NewSession(SessionStore store)
     {
+        var (id, dir) = store.Reserve();
         var buffer = FileBuffer.FromBytes("a.wav", new byte[64]);
-        return (buffer, WavHeader.Unsupported(64));
+        return new Session(id, dir, "a.wav", buffer, WavHeader.Unsupported(64), truncated: false, 200);
     }
 
     [Fact]
@@ -28,16 +30,14 @@ public sealed class SessionStoreTests
         var sessions = new List<Session>();
         for (int i = 0; i < SessionStore.MaxSessions; i++)
         {
-            var (buffer, header) = File();
-            sessions.Add(store.Add(buffer, header, 200));
+            sessions.Add(store.Add(NewSession(store)));
             clock.Advance(TimeSpan.FromSeconds(1));
         }
 
         // le premier redevient le plus récent : c'est le deuxième qui doit partir
         Assert.NotNull(store.Get(sessions[0].Id));
         clock.Advance(TimeSpan.FromSeconds(1));
-        var (b, h) = File();
-        store.Add(b, h, 200);
+        store.Add(NewSession(store));
 
         Assert.Equal(SessionStore.MaxSessions, store.Count);
         Assert.NotNull(store.Get(sessions[0].Id));
@@ -52,8 +52,7 @@ public sealed class SessionStoreTests
         var sessions = new List<Session>();
         for (int i = 0; i < SessionStore.MaxSessions; i++)
         {
-            var (buffer, header) = File();
-            sessions.Add(store.Add(buffer, header, 200));
+            sessions.Add(store.Add(NewSession(store)));
             clock.Advance(TimeSpan.FromSeconds(1));
         }
         Assert.NotNull(store.Get(sessions[0].Id));
@@ -64,8 +63,7 @@ public sealed class SessionStoreTests
         Assert.Null(store.Get(sessions[1].Id));
 
         // le fichier chargé prend la place libérée, sans en chasser un autre
-        var (b, h) = File();
-        store.Add(b, h, 200);
+        store.Add(NewSession(store));
         Assert.Equal(SessionStore.MaxSessions, store.Count);
         Assert.NotNull(store.Get(sessions[0].Id));
         Assert.NotNull(store.Get(sessions[2].Id));
@@ -75,11 +73,25 @@ public sealed class SessionStoreTests
     public void MakeRoom_KeepsEveryFileWhileThereIsRoom()
     {
         var store = new SessionStore(new ManualClock());
-        var (b, h) = File();
-        var kept = store.Add(b, h, 200);
+        var kept = store.Add(NewSession(store));
 
         Assert.Equal(0, store.MakeRoom());
         Assert.NotNull(store.Get(kept.Id));
+    }
+
+    [Fact]
+    public void Remove_DeletesTheSessionFolder_AndDisposeTheWholeRoot()
+    {
+        var store = new SessionStore(new ManualClock());
+        var session = store.Add(NewSession(store));
+        File.WriteAllBytes(Path.Combine(session.Directory!, "source.wav"), [1, 2, 3]);
+
+        Assert.True(store.Remove(session.Id));
+        Assert.False(Directory.Exists(session.Directory));
+
+        store.Add(NewSession(store));
+        store.Dispose();
+        Assert.False(Directory.Exists(store.Root));
     }
 
     [Fact]
@@ -87,11 +99,9 @@ public sealed class SessionStoreTests
     {
         var clock = new ManualClock();
         var store = new SessionStore(clock);
-        var (b1, h1) = File();
-        var idle = store.Add(b1, h1, 200);
+        var idle = store.Add(NewSession(store));
         clock.Advance(SessionStore.IdleTimeout - TimeSpan.FromMinutes(1));
-        var (b2, h2) = File();
-        var fresh = store.Add(b2, h2, 200);
+        var fresh = store.Add(NewSession(store));
 
         clock.Advance(TimeSpan.FromMinutes(2));
         Assert.Equal(1, store.Sweep());

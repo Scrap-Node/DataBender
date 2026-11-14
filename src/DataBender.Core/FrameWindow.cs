@@ -16,17 +16,17 @@ internal sealed class FrameWindow : IDisposable
     private readonly ByteView _view;
     private readonly long _firstByte;
     private readonly int _frameSize;
-    private readonly int _frames;
+    private readonly long _frames;
     private readonly int _capacity;
     private byte[]? _buffer;
-    private int _start;
+    private long _start;
     private int _count;
 
     /// <param name="view">L'état lu.</param>
     /// <param name="firstByte">Offset, dans la vue, de la frame 0 de la suite.</param>
     /// <param name="frames">Nombre de frames de la suite.</param>
     /// <param name="frameSize">Taille d'une frame, en octets.</param>
-    public FrameWindow(ByteView view, long firstByte, int frames, int frameSize)
+    public FrameWindow(ByteView view, long firstByte, long frames, int frameSize)
     {
         _view = view;
         _firstByte = firstByte;
@@ -41,18 +41,18 @@ internal sealed class FrameWindow : IDisposable
     /// <paramref name="max"/> frames, au moins une. <paramref name="count"/>
     /// dit combien.
     /// </summary>
-    public ReadOnlySpan<byte> From(int frame, int max, out int count)
+    public ReadOnlySpan<byte> From(long frame, long max, out int count)
     {
         var buffer = _buffer ?? throw new ObjectDisposedException(nameof(FrameWindow));
         if (frame < _start || frame >= _start + _count)
         {
-            int n = Math.Min(_capacity, _frames - frame);
-            _view.Read(_firstByte + (long)frame * _frameSize, buffer.AsSpan(0, n * _frameSize));
+            int n = (int)Math.Min(_capacity, _frames - frame);
+            _view.Read(_firstByte + frame * _frameSize, buffer.AsSpan(0, n * _frameSize));
             _start = frame;
             _count = n;
         }
-        count = Math.Min(max, _start + _count - frame);
-        return buffer.AsSpan((frame - _start) * _frameSize, count * _frameSize);
+        count = (int)Math.Min(max, _start + _count - frame);
+        return buffer.AsSpan((int)(frame - _start) * _frameSize, count * _frameSize);
     }
 
     public void Dispose()
