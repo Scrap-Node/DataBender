@@ -82,7 +82,9 @@ internal sealed record ScenarioResult(
     List<double> PassMs,
     List<Checkpoint> Checkpoints,
     Timed? Reset,
-    string? Stopped);
+    string? Stopped,
+    double LoadBefore,
+    double LoadAfter);
 
 /// <summary>
 /// Un WAV, envoyé comme le fait le front, puis des passes par défaut, et à
@@ -117,6 +119,7 @@ internal static class Scenario
 
         try
         {
+            double loadBefore = Machine.LoadAverage();
             var start = Measure.Settle();
 
             // comme le front : le corps, son nom et sa taille réelle
@@ -180,7 +183,7 @@ internal static class Scenario
             }
 
             var reset = await Measure.RunAsync(() => Post(client, $"{api}/reset"));
-            return new ScenarioResult(file, size, loadedFile.DurationSeconds, start, load, loaded, passes, points, reset, stopped);
+            return new ScenarioResult(file, size, loadedFile.DurationSeconds, start, load, loaded, passes, points, reset, stopped, loadBefore, Machine.LoadAverage());
         }
         finally
         {
@@ -317,6 +320,7 @@ internal sealed class Report(string label, Dictionary<string, string> machine, i
             }
             if (s.Reset is { } reset) md.AppendLine($"- Retour à l'original, en fin de série : {Units.Ms(reset.Ms)}");
             if (s.Stopped is { } stopped) md.AppendLine($"- **{stopped}**");
+            md.AppendLine($"- Charge de la machine (moyenne sur une minute) : {s.LoadBefore:0.0} au début, {s.LoadAfter:0.0} à la fin, pour {Environment.ProcessorCount} cœurs");
             md.AppendLine();
             md.AppendLine("| Passes | Durée de la passe | Tas | Δ tas depuis le chargement | Empreinte | Vue zoomée | Vue dézoomée | Export | Pic de l'export | Annuler | Rétablir | Fusion |");
             md.AppendLine("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|");
