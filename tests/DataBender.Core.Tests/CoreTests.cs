@@ -396,6 +396,28 @@ public class CoreTests
     }
 
     [Fact]
+    public void A_Band_Confined_Pass_Counts_Twice_Against_The_Disk_Budget()
+    {
+        // deux segments écrits, la passe brute puis la filtrée (spec du buffer, §6.2 et §6.4)
+        var wav = BuildToneWav(new[] { 300f, 9000f });
+        var buf = FileBuffer.FromBytes("t.wav", wav);
+        var header = MediaProbe.Probe(buf.Original);
+        var opts = new DestructionOptions { Seed = 3, Density = 1.0, BlockSize = 64, Operator = DestructionOperator.Xor, XorMask = 0x0F };
+        long one = DestructionEngine.EstimateSegmentBytes(buf, opts, header.ToMask(opts.ProtectHeader));
+        var journal = new OperationJournal(buf, new JournalOptions { DiskBudgetBytes = wav.Length + one + one / 2 });
+
+        var band = new BandSelection { LowHz = 6000, HighHz = 15000 };
+        var refused = Assert.Throws<DiskBudgetExceededException>(() => AudioDestruction.BuildBatch(buf, opts, band, header, journal));
+        Assert.Contains("Rien n'a été modifié", refused.Message);
+        Assert.Equal(wav, buf.Current.ReadAll());
+
+        // sur toute la bande, un seul segment : la même passe tient
+        var full = new BandSelection { LowHz = FrequencyScale.MinHz, HighHz = FrequencyScale.Nyquist(header.Wav!) };
+        journal.Apply(AudioDestruction.BuildBatch(buf, opts, full, header, journal));
+        Assert.True(journal.CanUndo);
+    }
+
+    [Fact]
     public void Full_Band_Skips_Filtering_And_Keeps_Raw_Bytes()
     {
         var wav = BuildToneWav(new[] { 440f });

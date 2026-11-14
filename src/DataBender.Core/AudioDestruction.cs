@@ -14,20 +14,26 @@ public static class AudioDestruction
     /// <summary>
     /// La passe, prête à appliquer. Confinée à une bande, elle écrit deux
     /// segments : la passe brute, puis le résultat filtré, et la brute est
-    /// supprimée (spec du buffer de DataGlitchCore, §6.4).
+    /// supprimée (spec du buffer de DataGlitchCore, §6.4). Elle compte alors
+    /// double face au budget disque du journal (§6.2).
     /// </summary>
-    public static DestructionBatch BuildBatch(FileBuffer buffer, DestructionOptions options, BandSelection band, WavHeader? header = null)
+    /// <exception cref="DiskBudgetExceededException">La passe ne tiendrait pas dans le budget
+    /// disque de la session : rien n'a été écrit.</exception>
+    public static DestructionBatch BuildBatch(FileBuffer buffer, DestructionOptions options, BandSelection band, WavHeader? header = null,
+                                              OperationJournal? journal = null)
     {
         var mask = header?.ToMask(options.ProtectHeader) ?? DestructionMask.WholeBuffer;
-        var raw = DestructionEngine.BuildBatch(buffer, options, mask);
+        var wav = header?.Wav;
+        bool confine = wav is not null && band.RestrictsFrequency(FrequencyScale.Nyquist(wav));
+        if (confine) journal?.EnsureRoom(2 * DestructionEngine.EstimateSegmentBytes(buffer, options, mask));
 
-        if (header?.Wav is not WavFormat wav) return raw;
-        if (!band.RestrictsFrequency(FrequencyScale.Nyquist(wav))) return raw;
+        var raw = DestructionEngine.BuildBatch(buffer, options, mask);
+        if (!confine) return raw;
 
         DestructionBatch? confined;
         try
         {
-            confined = ConfineToBand(buffer, wav, raw, band);
+            confined = ConfineToBand(buffer, wav!, raw, band);
         }
         catch
         {

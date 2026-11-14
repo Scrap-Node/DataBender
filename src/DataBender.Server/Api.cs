@@ -196,11 +196,29 @@ internal static class DataBenderApi
             };
 
             // une passe sans écriture n'est pas appliquée : using supprime alors son segment
-            using var batch = AudioDestruction.BuildBatch(s.Buffer, options, band, s.Header);
+            DestructionBatch built;
+            try
+            {
+                built = AudioDestruction.BuildBatch(s.Buffer, options, band, s.Header, s.Journal);
+            }
+            catch (DiskBudgetExceededException ex)
+            {
+                return PassRefused(ex.Message);
+            }
+            using var batch = built;
             if (batch.EditCount == 0)
                 return Results.Ok(new PassResult(false, null, 0, 0, null, 0, 0, History(s)));
 
-            s.Journal.Apply(batch);
+            try
+            {
+                // au-delà de 20 passes, les plus anciennes fusionnent ici (spec §7)
+                s.Journal.Apply(batch);
+            }
+            catch (IOException ex)
+            {
+                // la fusion a échoué : la passe est abandonnée, rien n'a changé
+                return Results.Problem(detail: ex.Message, statusCode: StatusCodes.Status500InternalServerError, title: "Passe abandonnée");
+            }
             s.TotalChanged += batch.BytesChanged;
             s.Version++;
 
@@ -243,7 +261,8 @@ internal static class DataBenderApi
     /// <summary>Retour à l'original : vide aussi l'historique, rétablir compris.</summary>
     private static string? Reset(Session s)
     {
-        bool bytesChange = s.Journal.CanUndo;
+        // des passes fusionnées (spec §7) ne s'annulent plus, mais le retour à l'original les efface
+        bool bytesChange = s.Journal.CanUndo || s.Journal.MergedPasses > 0;
         s.Journal.ResetAll();
         s.TotalChanged = 0;
         return bytesChange ? "Original" : null;
@@ -421,6 +440,9 @@ internal static class DataBenderApi
             detail: "« Enregistrer sous » n'existe que dans l'application : la version web télécharge l'export.",
             statusCode: StatusCodes.Status404NotFound,
             title: "Indisponible");
+
+    private static IResult PassRefused(string detail) =>
+        Results.Problem(detail: detail, statusCode: StatusCodes.Status507InsufficientStorage, title: "Passe refusée");
 
     private static IResult Refused(string detail) =>
         Results.Problem(detail: detail, statusCode: StatusCodes.Status400BadRequest, title: "Fichier refusé");

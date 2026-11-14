@@ -19,7 +19,7 @@ using Microsoft.Extensions.Logging;
 //
 //   --data DIR         dossier des WAV de banc, créés au besoin (défaut : $TMPDIR/dgc-bench)
 //   --sizes 256,1024   tailles des WAV, en Mio
-//   --passes 1,10,20   points de mesure, en nombre de passes
+//   --passes 1,10,20,30   points de mesure, en nombre de passes ; au-delà de 20, les plus anciennes fusionnent
 //   --max-gb 9         empreinte au-delà de laquelle le banc s'arrête plutôt que de faire swapper
 //   --label base       nom de la série de mesures
 //   --out DIR          où écrire le compte rendu (défaut : bench/mesures)
@@ -37,7 +37,7 @@ if (options.Get("scenario") is { } scenarioFile)
 string data = options.Get("data") ?? Path.Combine(Path.GetTempPath(), "dgc-bench");
 Directory.CreateDirectory(data);
 int[] sizes = options.Ints("sizes", [256, 1024]);
-int[] checkpoints = options.Ints("passes", [1, 10, 20]);
+int[] checkpoints = options.Ints("passes", [1, 10, 20, 30]);
 double maxGb = options.Double("max-gb", 9);
 string label = options.Get("label") ?? "mesure";
 
@@ -70,7 +70,9 @@ internal sealed record Checkpoint(
     Timed WholeView,
     Timed Export,
     Timed Undo,
-    Timed Redo);
+    Timed Redo,
+    long MergedPasses,
+    long DiskBytes);
 
 internal sealed record ScenarioResult(
     string File,
@@ -101,7 +103,7 @@ internal static class Scenario
 
     public static async Task<ScenarioResult> RunAsync(string file, Options options)
     {
-        int[] checkpoints = options.Ints("passes", [1, 10, 20]);
+        int[] checkpoints = options.Ints("passes", [1, 10, 20, 30]);
         long maxBytes = (long)(options.Double("max-gb", 9) * (1L << 30));
         long size = new FileInfo(file).Length;
         string work = Directory.CreateTempSubdirectory("dgc-bench-bend-").FullName;
@@ -164,6 +166,8 @@ internal static class Scenario
                 if (!checkpoints.Contains(i)) continue;
 
                 var memory = Measure.Settle();
+                var journal = app.Services.GetRequiredService<SessionStore>().Get(loadedFile.Id)!.Journal;
+                long merged = journal.MergedPasses, disk = journal.DiskBytes;
                 var zoomed = Measure.Median(3, () => Get(client, $"{api}/view?{Zoomed}"));
                 var whole = Measure.Median(3, () => Get(client, $"{api}/view?start=0&end=1"));
 
@@ -178,7 +182,7 @@ internal static class Scenario
 
                 var undo = await Measure.RunAsync(() => Post(client, $"{api}/undo"));
                 var redo = await Measure.RunAsync(() => Post(client, $"{api}/redo"));
-                points.Add(new Checkpoint(i, memory, zoomed, whole, export, undo, redo));
+                points.Add(new Checkpoint(i, memory, zoomed, whole, export, undo, redo, merged, disk));
                 Console.Error.WriteLine($"[banc]   point {i} : tas {Units.Mb(memory.LiveBytes)}, empreinte {Units.Mb(memory.FootprintBytes)}");
             }
 
@@ -290,6 +294,10 @@ internal sealed class Report(string label, Dictionary<string, string> machine, i
         return dirty ? commit + " (modifié)" : commit;
     }
 
+    /// <summary>Les passes fusionnées à ce point (spec §7) ; la durée de la passe comprend sa fusion.</summary>
+    private static string Merges(Checkpoint c, long bytes) =>
+        c.MergedPasses == 0 ? "aucune" : $"{c.MergedPasses} passes fusionnées, disque {c.DiskBytes / (double)bytes:0.00} × le fichier";
+
     public string ToMarkdown()
     {
         var md = new StringBuilder();
@@ -329,7 +337,7 @@ internal sealed class Report(string label, Dictionary<string, string> machine, i
                 md.AppendLine($"| {c.Passes} | {Units.Ms(s.PassMs[c.Passes - 1])} | {Units.Mb(c.Memory.LiveBytes)} | " +
                               $"{Units.Mb(c.Memory.LiveBytes - s.Loaded.LiveBytes)} | {Units.Mb(c.Memory.FootprintBytes)} | " +
                               $"{Units.Ms(c.ZoomedView.Ms)} | {Units.Ms(c.WholeView.Ms)} | {Units.Ms(c.Export.Ms)} | " +
-                              $"{Units.Mb(c.Export.PeakFootprintDeltaBytes)} | {Units.Ms(c.Undo.Ms)} | {Units.Ms(c.Redo.Ms)} | sans objet avant le lot 3 |");
+                              $"{Units.Mb(c.Export.PeakFootprintDeltaBytes)} | {Units.Ms(c.Undo.Ms)} | {Units.Ms(c.Redo.Ms)} | {Merges(c, s.Bytes)} |");
             }
         }
         return md.ToString();

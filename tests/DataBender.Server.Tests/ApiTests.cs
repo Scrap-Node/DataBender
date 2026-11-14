@@ -158,6 +158,30 @@ public sealed class ApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task History_KeepsTwentyPasses_AndResetStillErasesTheMergedOnes()
+    {
+        var file = await UploadAsync(Wav(seconds: 1));
+        for (int i = 0; i < 21; i++) Assert.True((await PassAsync(file.Id, density: 1.0)).Applied);
+
+        // D7 : 20 passes annulables ; la plus ancienne a fusionné et reste en place (spec §7)
+        StepResult step;
+        int undone = 0;
+        while ((step = await StepAsync(file.Id, "undo")).Changed) undone++;
+        Assert.Equal(20, undone);
+        Assert.Equal(0, step.History.Passes);
+        Assert.False(step.History.CanUndo);
+        Assert.True(step.History.ChangedPct > 0);
+        Assert.True(step.History.TotalChanged > 0);
+
+        // le retour à l'original change bien les octets : l'audio en cache est périmé
+        var reset = await StepAsync(file.Id, "reset");
+        Assert.True(reset.Changed);
+        Assert.True(reset.History.Version > step.History.Version);
+        Assert.Equal(0, reset.History.ChangedPct);
+        Assert.False((await StepAsync(file.Id, "reset")).Changed);
+    }
+
+    [Fact]
     public async Task Pass_SaysWhenNothingWasTouched()
     {
         var file = await UploadAsync(Wav(seconds: 1));
