@@ -404,7 +404,10 @@ public class CoreTests
         var header = MediaProbe.Probe(buf.Original);
         var opts = new DestructionOptions { Seed = 3, Density = 1.0, BlockSize = 64, Operator = DestructionOperator.Xor, XorMask = 0x0F };
         long one = DestructionEngine.EstimateSegmentBytes(buf, opts, header.ToMask(opts.ProtectHeader));
-        var journal = new OperationJournal(buf, new JournalOptions { DiskBudgetBytes = wav.Length + one + one / 2 });
+        // ce que demande une passe d'un segment : la session, la passe, et la place de réécrire une base
+        long single = Assert.Throws<DiskBudgetExceededException>(
+            () => new OperationJournal(buf, new JournalOptions { DiskBudgetBytes = 0 }).EnsureRoom(one)).NeededBytes;
+        var journal = new OperationJournal(buf, new JournalOptions { DiskBudgetBytes = single + one / 2 });
 
         var band = new BandSelection { LowHz = 6000, HighHz = 15000 };
         var refused = Assert.Throws<DiskBudgetExceededException>(() => AudioDestruction.BuildBatch(buf, opts, band, header, journal));
