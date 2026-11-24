@@ -333,6 +333,16 @@ public sealed class ApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Upload_RefusesAWavWithoutSampleRate()
+    {
+        var wav = Wav(seconds: 1);
+        BinaryPrimitives.WriteInt32LittleEndian(wav.AsSpan(24), 0);
+        var response = await PostFileAsync(wav, "sans-frequence.wav");
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("WAV PCM", await DetailAsync(response));
+    }
+
+    [Fact]
     public async Task Audio_RefusesAnUnknownTrack()
     {
         var file = await UploadAsync(Wav(seconds: 1));

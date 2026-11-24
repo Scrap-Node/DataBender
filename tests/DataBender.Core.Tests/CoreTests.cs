@@ -515,6 +515,16 @@ public class CoreTests
         Assert.Equal("non supporté", info.Format);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-294967296)] // 4 000 000 000 Hz, lus en Int32
+    public void Probe_Rejects_A_Wav_Without_Sample_Rate(int sampleRate)
+    {
+        var wav = BuildWav(new short[] { 0, 100, -100 }, sampleRate: 8000);
+        BinaryPrimitives.WriteInt32LittleEndian(wav.AsSpan(24), sampleRate);
+        Assert.Null(MediaProbe.Probe(wav.View()).Wav);
+    }
+
     [Fact]
     public void Probe_Reports_Duration()
     {
