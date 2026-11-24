@@ -10,6 +10,11 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>DataBender.Desktop</RootNamespace>
+    <!-- Ramasse-miettes de poste de travail : le SDK Web choisit celui d'un
+         serveur, qui garde un tas par cœur et presque deux fois plus de
+         mémoire pour une app à un seul utilisateur (190 contre 380 Mo
+         d'empreinte après 10 passes sur 256 Mio). -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
 
     <!-- Windows : Photino.NET s'appuie sur WebView2 (Edge Chromium) comme
          moteur de rendu interne, exactement comme WKWebView sur macOS.
