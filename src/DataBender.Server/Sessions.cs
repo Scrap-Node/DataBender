@@ -43,8 +43,15 @@ public sealed class Session(string id, string? directory, string fileName, FileB
 
     internal long LastUse { get; set; }
 
-    /// <summary>Lâche les fichiers ouverts du buffer ; le dossier, lui, part avec le store.</summary>
-    public void Dispose() => Buffer.Dispose();
+    /// <summary>Les enveloppes de l'original déjà rendues : il ne change jamais, inutile de les recalculer.</summary>
+    public EnvelopeCache Originals { get; } = new();
+
+    /// <summary>Lâche les fichiers ouverts du buffer et les enveloppes gardées ; le dossier, lui, part avec le store.</summary>
+    public void Dispose()
+    {
+        Originals.Clear();
+        Buffer.Dispose();
+    }
 }
 
 /// <summary>

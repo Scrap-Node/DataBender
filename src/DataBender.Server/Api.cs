@@ -129,6 +129,11 @@ internal static class DataBenderApi
 
     // ---------- rendu ----------
 
+    /// <summary>
+    /// Les rendus d'une fenêtre, lus d'un seul passage (<see cref="ViewRender"/>).
+    /// Une vue que le front abandonne (le zoom est allé plus loin) s'arrête
+    /// en route : elle ne tient plus le verrou pour rien.
+    /// </summary>
     private static async Task<IResult> ViewAsync(string id, double? start, double? end, SessionStore store, CancellationToken ct)
     {
         if (store.Get(id) is not { } s) return Gone();
@@ -137,24 +142,14 @@ internal static class DataBenderApi
         await s.Gate.WaitAsync(ct);
         try
         {
-            var w = s.Wav;
-            var original = Waveform.Extract(s.Buffer.Original, w, Buckets, view);
-            var current = Waveform.Extract(s.Buffer.Current, w, Buckets, view);
-            var spectro = Spectrogram.Compute(s.Buffer.Current, w, SpectroColumns, SpectroRows, view);
-
-            // diff limitée à la fenêtre visible, alignée sur les courbes ; au-delà
-            // de 4 Mio par colonne, le cœur la lit dans ses compteurs
-            long from = w.DataOffset + (long)(view.Start * w.DataLength);
-            long length = Math.Max(1, (long)(view.Span * w.DataLength));
-            var diff = DiffMap.Compute(s.Buffer, Buckets, from, length);
-
+            var r = ViewRender.Render(s.Buffer, s.Journal, s.Wav, view, Buckets, SpectroColumns, SpectroRows, s.Originals, ct);
             return Results.Ok(new ViewDto(
                 view.Start,
                 view.End,
-                new WaveDto(original.Min, original.Max),
-                new WaveDto(current.Min, current.Max),
-                diff,
-                new SpectroDto(spectro.Cells, spectro.Columns, spectro.Rows)));
+                new WaveDto(r.Original.Min, r.Original.Max),
+                new WaveDto(r.Current.Min, r.Current.Max),
+                r.Diff,
+                new SpectroDto(r.Spectro.Cells, r.Spectro.Columns, r.Spectro.Rows)));
         }
         finally
         {
