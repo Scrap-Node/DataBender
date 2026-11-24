@@ -26,7 +26,7 @@ public sealed class SessionStoreTests
     public void Add_LetsTheLeastRecentlyUsedGoWhenFull()
     {
         var clock = new ManualClock();
-        var store = new SessionStore(clock);
+        using var store = new SessionStore(clock);
         var sessions = new List<Session>();
         for (int i = 0; i < SessionStore.MaxSessions; i++)
         {
@@ -48,7 +48,7 @@ public sealed class SessionStoreTests
     public void MakeRoom_LetsTheLeastRecentlyUsedGoBeforeTheNextLoad()
     {
         var clock = new ManualClock();
-        var store = new SessionStore(clock);
+        using var store = new SessionStore(clock);
         var sessions = new List<Session>();
         for (int i = 0; i < SessionStore.MaxSessions; i++)
         {
@@ -72,7 +72,7 @@ public sealed class SessionStoreTests
     [Fact]
     public void MakeRoom_KeepsEveryFileWhileThereIsRoom()
     {
-        var store = new SessionStore(new ManualClock());
+        using var store = new SessionStore(new ManualClock());
         var kept = store.Add(NewSession(store));
 
         Assert.Equal(0, store.MakeRoom());
@@ -82,7 +82,7 @@ public sealed class SessionStoreTests
     [Fact]
     public void Remove_DeletesTheSessionFolder_AndDisposeTheWholeRoot()
     {
-        var store = new SessionStore(new ManualClock());
+        using var store = new SessionStore(new ManualClock());
         var session = store.Add(NewSession(store));
         File.WriteAllBytes(Path.Combine(session.Directory!, "source.wav"), [1, 2, 3]);
 
@@ -148,7 +148,7 @@ public sealed class SessionStoreTests
     public void Sweep_ForgetsOnlyIdleFiles()
     {
         var clock = new ManualClock();
-        var store = new SessionStore(clock);
+        using var store = new SessionStore(clock);
         var idle = store.Add(NewSession(store));
         clock.Advance(SessionStore.IdleTimeout - TimeSpan.FromMinutes(1));
         var fresh = store.Add(NewSession(store));
