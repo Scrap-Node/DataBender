@@ -296,7 +296,7 @@ internal static class DataBenderApi
         long changed = s.Journal.ChangedBytes(w.DataOffset, w.DataLength);
         // même calcul qu'avant, en simple précision, pour afficher le même pourcentage
         double pct = w.DataLength > 0 ? (float)changed / w.DataLength * 100.0 : 0;
-        return new HistoryDto(s.Journal.History.Count, s.Journal.CanUndo, s.Journal.CanRedo, s.TotalChanged, pct, s.Version);
+        return new HistoryDto(s.Journal.History.Count, s.Journal.CanUndo, s.Journal.CanRedo, s.TotalChanged, pct, s.Version, s.Journal.MergedPasses);
     }
 
     // ---------- écoute et export ----------

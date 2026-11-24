@@ -12,6 +12,7 @@ import {
 } from './api';
 import { SLIDER_MAX, sliderToHz } from './frequency-scale';
 import { formatBytes, formatSeconds } from './format';
+import { canReset, passesInForce } from './history';
 import { Player, type Track } from './player';
 import { ViewWindow } from './view-window';
 
@@ -79,6 +80,10 @@ export class Workspace {
   readonly nyquist = computed(() => this.file()?.nyquist ?? 22050);
   readonly bandIsFull = computed(() => this.bandLow() === 0 && this.bandHigh() === SLIDER_MAX);
   readonly totalSeconds = computed(() => this.file()?.durationSeconds ?? 0);
+  /** Revenir à l'original efface des passes : annulables, ou fusionnées et toujours appliquées. */
+  readonly canReset = computed(() => canReset(this.history()));
+  /** Les passes en vigueur, fusionnées comprises. */
+  readonly passCount = computed(() => passesInForce(this.history()));
 
   private viewInFlight = false;
   private viewPending = false;

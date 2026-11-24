@@ -173,12 +173,15 @@ public sealed class ApiTests : IAsyncLifetime
         Assert.False(step.History.CanUndo);
         Assert.True(step.History.ChangedPct > 0);
         Assert.True(step.History.TotalChanged > 0);
+        // le front s'en sert pour garder « Revenir à l'original » actif et compter les passes en vigueur
+        Assert.Equal(1, step.History.MergedPasses);
 
         // le retour à l'original change bien les octets : l'audio en cache est périmé
         var reset = await StepAsync(file.Id, "reset");
         Assert.True(reset.Changed);
         Assert.True(reset.History.Version > step.History.Version);
         Assert.Equal(0, reset.History.ChangedPct);
+        Assert.Equal(0, reset.History.MergedPasses);
         Assert.False((await StepAsync(file.Id, "reset")).Changed);
     }
 
