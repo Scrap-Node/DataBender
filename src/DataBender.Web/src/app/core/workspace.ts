@@ -16,6 +16,13 @@ import { Player, type Track } from './player';
 import { ViewWindow } from './view-window';
 
 /**
+ * Silence, en millisecondes, au bout duquel un geste de zoom ou de
+ * défilement est jugé fini : une vue encore en route pour une fenêtre
+ * dépassée est alors abandonnée.
+ */
+export const VIEW_SETTLE_MS = 100;
+
+/**
  * L'état de l'écran et ce qui le fait bouger : le fichier chargé, la fenêtre
  * visible, la zone et la bande visées, les réglages de destruction, le journal
  * et la barre d'état. Le serveur garde les octets ; ici, on décide de ce qu'on
@@ -82,6 +89,8 @@ export class Workspace {
 
   private viewInFlight = false;
   private viewPending = false;
+  private viewAbort: AbortController | null = null;
+  private viewSettle: ReturnType<typeof setTimeout> | undefined;
 
   constructor() {
     this.player.provider = (track) => this.trackUrl(track);
@@ -187,10 +196,22 @@ export class Workspace {
    * Un seul calcul en vol : les crans de molette arrivés entre-temps sont
    * fusionnés dans la fenêtre demandée, sinon la file s'allongerait plus vite
    * qu'elle ne se vide et le zoom continuerait après l'arrêt du geste.
+   *
+   * Pendant le geste, la vue en route arrive et s'affiche au passage. Dès
+   * qu'il s'arrête ({@link VIEW_SETTLE_MS} sans nouvelle demande), une vue
+   * encore en route pour une fenêtre dépassée est abandonnée, et le serveur
+   * cesse de la calculer : la dernière fenêtre part tout de suite au lieu
+   * d'attendre la fin d'un calcul devenu inutile.
    */
   async refreshView(): Promise<void> {
     this.viewPending = true;
-    if (this.viewInFlight) return;
+    if (this.viewInFlight) {
+      clearTimeout(this.viewSettle);
+      this.viewSettle = setTimeout(() => {
+        if (this.viewPending) this.viewAbort?.abort();
+      }, VIEW_SETTLE_MS);
+      return;
+    }
     this.viewInFlight = true;
     try {
       while (this.viewPending) {
@@ -198,7 +219,16 @@ export class Workspace {
         const file = this.file();
         if (!file) break;
         const target = this.target();
-        const data = await this.api.view(file.id, target.start, target.end);
+        const abort = new AbortController();
+        this.viewAbort = abort;
+        let data: ViewData;
+        try {
+          data = await this.api.view(file.id, target.start, target.end, abort.signal);
+        } catch (e) {
+          // abandonnée pour une fenêtre plus récente : celle-ci part aussitôt
+          if (abort.signal.aborted) continue;
+          throw e;
+        }
         if (this.file()?.id !== file.id) break;
         this.data.set(data);
         this.shown.set(new ViewWindow(data.start, data.end));
@@ -207,6 +237,8 @@ export class Workspace {
       this.status.set(message(e));
     } finally {
       this.viewInFlight = false;
+      this.viewAbort = null;
+      clearTimeout(this.viewSettle);
     }
   }
 
