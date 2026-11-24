@@ -1,4 +1,5 @@
 using DataBender.Core.Tests.Reference;
+using DataGlitchCore.Core;
 using Xunit;
 
 namespace DataBender.Core.Tests;
@@ -6,7 +7,9 @@ namespace DataBender.Core.Tests;
 /// <summary>
 /// Le confinement à une bande, accéléré, rend les mêmes octets qu'avant : le
 /// filtre qui saute les fenêtres nulles rend les flottants du filtre d'avant
-/// (ReferenceBandFilter).
+/// (ReferenceBandFilter), et la passe filtrée en parallèle, par tranches de
+/// toutes tailles et sur un nombre de fils quelconque, rend les plages de
+/// ReferenceAudioDestruction.
 /// </summary>
 public sealed class ConfineToBandTests
 {
@@ -56,11 +59,95 @@ public sealed class ConfineToBandTests
         if (bursts) Assert.True(scratch.Skipped > scratch.Filtered, $"{scratch.Skipped} fenêtres sautées, {scratch.Filtered} filtrées");
     }
 
+    public static TheoryData<int, int, int, long, double> Passes() => new()
+    {
+        // canaux, frames d'une tranche, fils, budget, densité
+        { 1, 4096, 1, 64L << 20, 0.05 },
+        { 1, 4096, 4, 64L << 20, 0.05 },
+        { 2, 8192, 3, 64L << 20, 0.002 },
+        { 3, 4096, 4, 64L << 20, 0.15 },
+        { 2, 1 << 19, 4, 64L << 20, 0.01 },   // la taille de l'app : une seule tranche en vol pour ce fichier
+        { 2, 4096, 4, 300_000, 0.05 },        // budget serré : moins de tranches en vol, moins de fils
+    };
+
+    [Theory]
+    [MemberData(nameof(Passes))]
+    public void A_Parallel_Pass_Gives_The_Same_Bytes_As_Before(int channels, int chunkFrames, int workers, long budget, double density)
+    {
+        var wav = ToneWav.Build(channels, frames: 200_000, seed: channels * 7 + workers);
+        var buffer = FileBuffer.FromBytes("essai.wav", (byte[])wav.Clone());
+        var header = MediaProbe.Probe(buffer.Original);
+        var band = new BandSelection { LowHz = 300, HighHz = 2500 };
+        var options = new DestructionOptions
+        {
+            Operator = DestructionOperator.Xor, Density = density, BlockSize = 64, Seed = channels + workers, ProtectHeader = true,
+            XorMask = 0xFF,
+        };
+        (options.RegionStart, options.RegionEnd) = header.ToFileRegion(0.05, 0.95, buffer.Length, true);
+
+        using var raw = DestructionEngine.BuildBatch(buffer, options, header.ToMask(true));
+        Assert.True(raw.EditCount > 0);
+        using var confined = AudioDestruction.ConfineToBand(buffer, header.Wav!, raw, band,
+            new AudioDestruction.ConfineOptions(chunkFrames, workers, budget), out var stats)!;
+
+        var rawWrites = raw.Writes().Select(w => new ReferenceEdit((int)w.Offset, w.Old, w.New)).ToList();
+        var expected = ReferenceAudioDestruction.ConfineToBand(wav, header.Wav!, rawWrites, band);
+        var actual = confined.Writes();
+        Assert.Equal(expected.Count, actual.Count);
+        for (int i = 0; i < expected.Count; i++)
+            Assert.True(expected[i].Offset == actual[i].Offset && expected[i].NewBytes.AsSpan().SequenceEqual(actual[i].New), $"plage {i} différente");
+
+        // le chemin voulu a bien été pris
+        if (workers > 1 && budget >= 64L << 20 && chunkFrames < 100_000) Assert.True(stats.Workers > 1 && stats.ChunksInFlight > 1, stats.ToString());
+        if (budget < 1 << 20) Assert.True(stats.ChunksInFlight * stats.Workers < workers * workers, stats.ToString());
+        if (density <= 0.002) Assert.True(stats.WindowsSkipped > 0, stats.ToString());
+    }
+
+    [Fact]
+    public void A_Chunk_Must_Follow_The_Filter_Grid()
+    {
+        var wav = ToneWav.Build(1, frames: 20_000, seed: 1);
+        var buffer = FileBuffer.FromBytes("essai.wav", wav);
+        var header = MediaProbe.Probe(buffer.Original);
+        var options = new DestructionOptions { Operator = DestructionOperator.Zero, Density = 0.1, BlockSize = 32, Seed = 1, ProtectHeader = true };
+        using var raw = DestructionEngine.BuildBatch(buffer, options, header.ToMask(true));
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => AudioDestruction.ConfineToBand(buffer, header.Wav!, raw,
+            new BandSelection { LowHz = 300, HighHz = 2500 }, new AudioDestruction.ConfineOptions(1000, 2, 64L << 20), out _));
+    }
+
     private static void AssertSameBits(float[] expected, float[] actual)
     {
         Assert.Equal(expected.Length, actual.Length);
         for (int i = 0; i < expected.Length; i++)
             Assert.True(BitConverter.SingleToInt32Bits(expected[i]) == BitConverter.SingleToInt32Bits(actual[i]),
                 $"échantillon {i} : {expected[i]} attendu, {actual[i]} obtenu");
+    }
+}
+
+/// <summary>Un WAV 16 bits à 44,1 kHz, sinus et bruit, du nombre de canaux voulu.</summary>
+internal static class ToneWav
+{
+    public static byte[] Build(int channels, int frames, int seed)
+    {
+        const int rate = 44100;
+        int frameSize = 2 * channels;
+        var rng = new Random(seed);
+        var wav = new byte[44 + frames * frameSize];
+        "RIFF"u8.CopyTo(wav);
+        BitConverter.GetBytes(36 + frames * frameSize).CopyTo(wav, 4);
+        "WAVEfmt "u8.CopyTo(wav.AsSpan(8));
+        BitConverter.GetBytes(16).CopyTo(wav, 16);
+        BitConverter.GetBytes((short)1).CopyTo(wav, 20);
+        BitConverter.GetBytes((short)channels).CopyTo(wav, 22);
+        BitConverter.GetBytes(rate).CopyTo(wav, 24);
+        BitConverter.GetBytes(rate * frameSize).CopyTo(wav, 28);
+        BitConverter.GetBytes((short)frameSize).CopyTo(wav, 32);
+        BitConverter.GetBytes((short)16).CopyTo(wav, 34);
+        "data"u8.CopyTo(wav.AsSpan(36));
+        BitConverter.GetBytes(frames * frameSize).CopyTo(wav, 40);
+        for (int i = 44; i + 2 <= wav.Length; i += 2)
+            BitConverter.GetBytes((short)(8000 * Math.Sin(i * 0.003) + rng.Next(-300, 300))).CopyTo(wav, i);
+        return wav;
     }
 }
