@@ -117,6 +117,7 @@ export class Workspace {
       const info = await this.api.upload(file, this.maxMb());
       if (previous) void this.api.remove(previous.id);
       this.player.reset();
+      this.player.duration = info.durationSeconds;
       this.file.set(info);
       this.history.set(info.history);
       this.region.set({ start: 0, end: 1 });

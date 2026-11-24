@@ -36,6 +36,15 @@ export class Player {
   /** Une piste n'a pas pu être lue (en-tête audio détruit, fichier indécodable). */
   onUnreadable?: (track: Track) => void;
 
+  /**
+   * Durée du signal, en secondes, telle que l'API la mesure. Les positions
+   * se convertissent avec elle et non avec la durée que le navigateur lit
+   * dans l'en-tête : un WAV tronqué au chargement garde l'en-tête du fichier
+   * entier, et un flottant y annonce, par son chunk `fact`, toute la durée
+   * d'origine. À 0, on retombe sur la durée de l'élément.
+   */
+  duration = 0;
+
   private readonly tracks = new Map<Track, Loaded>();
   private raf = 0;
 
@@ -145,6 +154,7 @@ export class Player {
   /** Nouveau fichier : tout repart de zéro. */
   reset(): void {
     for (const track of [...this.tracks.keys()]) this.invalidate(track);
+    this.duration = 0;
     this.position.set(0);
     this.loop.set(null);
     this.active.set('orig');
@@ -186,11 +196,17 @@ export class Player {
     return !!loaded && !loaded.el.paused && !loaded.el.error;
   }
 
+  /** La durée qui convertit positions et secondes : celle de l'API, sinon celle de l'élément. */
+  private total(el: HTMLAudioElement): number {
+    return this.duration > 0 ? this.duration : el.duration;
+  }
+
   private applyPosition(): void {
     for (const { el } of this.tracks.values()) {
+      // durée lue : l'en-tête est chargé, on peut se placer
       if (el.duration > 0 && Number.isFinite(el.duration)) {
         try {
-          el.currentTime = this.position() * el.duration;
+          el.currentTime = this.position() * this.total(el);
         } catch {
           // pas encore prêt : loadedmetadata réappliquera la position
         }
@@ -201,10 +217,11 @@ export class Player {
   /** Ramène la lecture au début de la boucle dès que sa fin est franchie. */
   private checkLoop(el: HTMLAudioElement): void {
     const loop = this.loop();
-    if (!loop || !el.duration) return;
-    if (el.currentTime / el.duration < loop.end) return;
+    const total = this.total(el);
+    if (!loop || !total || !Number.isFinite(total)) return;
+    if (el.currentTime / total < loop.end) return;
     this.position.set(loop.start);
-    el.currentTime = loop.start * el.duration;
+    el.currentTime = loop.start * total;
   }
 
   /** La piste qui joue pilote la position, à chaque image. */
@@ -218,7 +235,7 @@ export class Player {
         this.raf = 0;
         return;
       }
-      this.position.set(el.currentTime / el.duration);
+      this.position.set(clamp01(el.currentTime / this.total(el)));
       this.checkLoop(el);
       this.raf = requestAnimationFrame(tick);
     };
