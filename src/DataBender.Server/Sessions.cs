@@ -43,6 +43,45 @@ public sealed class Session(string id, string? directory, string fileName, FileB
 
     internal long LastUse { get; set; }
 
+    /// <summary>
+    /// Fermée : le store l'a oubliée et son buffer est lâché. Une requête qui
+    /// attendait le verrou ne doit plus toucher au buffer.
+    /// </summary>
+    public bool Closed { get; private set; }
+
+    /// <summary>
+    /// Prend le verrou. Faux si la session a été fermée pendant l'attente :
+    /// le verrou est alors rendu, et la requête répond que le fichier n'est
+    /// plus chargé.
+    /// </summary>
+    public async Task<bool> EnterAsync(CancellationToken ct = default)
+    {
+        await Gate.WaitAsync(ct).ConfigureAwait(false);
+        if (!Closed) return true;
+        Gate.Release();
+        return false;
+    }
+
+    /// <inheritdoc cref="EnterAsync"/>
+    public bool Enter()
+    {
+        Gate.Wait();
+        if (!Closed) return true;
+        Gate.Release();
+        return false;
+    }
+
+    /// <summary>Rend le verrou pris par <see cref="EnterAsync"/> ou <see cref="Enter"/>.</summary>
+    public void Exit() => Gate.Release();
+
+    /// <summary>Ferme la session. L'appelant tient le verrou : aucune opération n'est en cours.</summary>
+    internal void CloseLocked()
+    {
+        if (Closed) return;
+        Closed = true;
+        Buffer.Dispose();
+    }
+
     /// <summary>Lâche les fichiers ouverts du buffer ; le dossier, lui, part avec le store.</summary>
     public void Dispose() => Buffer.Dispose();
 }
@@ -59,7 +98,11 @@ public sealed class SessionStore(TimeProvider time) : IDisposable
     public static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(30);
 
     private readonly ConcurrentDictionary<string, Session> _sessions = new();
+    private readonly ConcurrentDictionary<Session, Task> _closing = new();
     private readonly Lock _evict = new();
+
+    /// <summary>À l'arrêt, ce qu'on attend au plus les opérations encore en cours avant de supprimer le dossier de travail.</summary>
+    internal static readonly TimeSpan ShutdownWait = TimeSpan.FromSeconds(10);
 
     /// <summary>Dossier de travail de ce process : un sous-dossier par fichier chargé.</summary>
     public string Root { get; } = Path.Combine(Path.GetTempPath(), "DataBender", Guid.NewGuid().ToString("N")[..12]);
@@ -122,8 +165,9 @@ public sealed class SessionStore(TimeProvider time) : IDisposable
     }
 
     /// <summary>
-    /// Oublie un fichier : attend que sa requête en cours se termine, lâche ses
-    /// fichiers et supprime son dossier.
+    /// Oublie un fichier, sans attendre : il quitte le store tout de suite, et
+    /// ses fichiers et son dossier partent dès qu'aucune opération ne les
+    /// utilise plus. Une passe en cours finit donc sur son dossier intact.
     /// </summary>
     public bool Remove(string id)
     {
@@ -131,6 +175,9 @@ public sealed class SessionStore(TimeProvider time) : IDisposable
         Close(session);
         return true;
     }
+
+    /// <summary>Les sessions oubliées qui attendent la fin d'une opération pour se fermer.</summary>
+    internal int Closing => _closing.Count;
 
     /// <summary>Oublie les fichiers restés sans requête plus longtemps que <see cref="IdleTimeout"/>.</summary>
     public int Sweep()
@@ -144,24 +191,53 @@ public sealed class SessionStore(TimeProvider time) : IDisposable
         return removed;
     }
 
-    /// <summary>À l'arrêt de l'application, tout le dossier de travail part.</summary>
+    /// <summary>
+    /// À l'arrêt de l'application, tout le dossier de travail part. Une
+    /// opération encore en cours est attendue au plus <see cref="ShutdownWait"/> ;
+    /// au-delà, le dossier de travail reste plutôt que d'être supprimé sous elle.
+    /// </summary>
     public void Dispose()
     {
         foreach (var id in _sessions.Keys) Remove(id);
-        TryDelete(Root);
+        var pending = _closing.Values.ToArray();
+        if (pending.Length == 0 || Task.WaitAll(pending, ShutdownWait)) TryDelete(Root);
     }
 
-    private static void Close(Session session)
+    /// <summary>
+    /// Ferme une session sortie du store. Libre, elle se ferme tout de suite.
+    /// Occupée (une passe, un export, une écoute), elle se ferme quand
+    /// l'opération rend le verrou : la requête qui l'a oubliée n'attend pas,
+    /// et son dossier n'est jamais supprimé sous une opération en cours.
+    /// </summary>
+    private void Close(Session session)
     {
-        // une passe ou une écoute en cours finit d'abord ; au-delà de 10 s, on n'attend plus
-        bool locked = session.Gate.Wait(TimeSpan.FromSeconds(10));
+        if (session.Gate.Wait(0))
+        {
+            CloseLocked(session);
+            return;
+        }
+        var later = CloseLaterAsync(session);
+        _closing[session] = later;
+        later.ContinueWith(_ => _closing.TryRemove(session, out Task? _), TaskScheduler.Default);
+    }
+
+    private static async Task CloseLaterAsync(Session session)
+    {
+        await session.Gate.WaitAsync().ConfigureAwait(false);
+        CloseLocked(session);
+    }
+
+    /// <summary>Ferme une session dont on tient le verrou, le rend, puis supprime son dossier.</summary>
+    private static void CloseLocked(Session session)
+    {
         try
         {
-            session.Dispose();
+            session.CloseLocked();
         }
         finally
         {
-            if (locked) session.Gate.Release();
+            // les requêtes qui attendaient le verrou le prennent à leur tour, voient la session fermée et répondent 404
+            session.Gate.Release();
         }
         TryDelete(session.Directory);
     }

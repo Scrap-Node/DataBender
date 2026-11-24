@@ -38,6 +38,20 @@ public sealed class SessionStreamTests
     }
 
     [Fact]
+    public void Stream_StopsCleanlyOnceTheFileIsForgotten()
+    {
+        var session = NewSession(new byte[64]);
+        using var stream = new SessionStream(session, session.Buffer.Original, version: null);
+        Assert.True(session.Enter());
+        session.CloseLocked();
+        session.Exit();
+
+        // pas de lecture dans un buffer lâché : l'écoute s'interrompt
+        var error = Assert.Throws<IOException>(() => stream.Read(new byte[8], 0, 8));
+        Assert.Contains("plus chargé", error.Message);
+    }
+
+    [Fact]
     public void Stream_IsSeekable_ForRangeRequests()
     {
         var bytes = Enumerable.Range(0, 64).Select(i => (byte)i).ToArray();

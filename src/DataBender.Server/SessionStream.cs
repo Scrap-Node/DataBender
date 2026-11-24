@@ -28,7 +28,7 @@ internal sealed class SessionStream(Session session, ByteView view, int? version
 
     public override int Read(Span<byte> buffer)
     {
-        session.Gate.Wait();
+        if (!session.Enter()) throw Closed();
         try
         {
             EnsureVersion();
@@ -36,13 +36,13 @@ internal sealed class SessionStream(Session session, ByteView view, int? version
         }
         finally
         {
-            session.Gate.Release();
+            session.Exit();
         }
     }
 
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
-        await session.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        if (!await session.EnterAsync(cancellationToken).ConfigureAwait(false)) throw Closed();
         try
         {
             EnsureVersion();
@@ -50,7 +50,7 @@ internal sealed class SessionStream(Session session, ByteView view, int? version
         }
         finally
         {
-            session.Gate.Release();
+            session.Exit();
         }
     }
 
@@ -72,6 +72,9 @@ internal sealed class SessionStream(Session session, ByteView view, int? version
         if (disposing) _inner.Dispose();
         base.Dispose(disposing);
     }
+
+    /// <summary>Le fichier a été oublié pendant l'écoute : la réponse s'interrompt, sans rien lire d'un buffer lâché.</summary>
+    private static IOException Closed() => new("Ce fichier n'est plus chargé.");
 
     private void EnsureVersion()
     {

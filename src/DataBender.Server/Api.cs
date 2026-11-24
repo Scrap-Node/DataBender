@@ -134,7 +134,7 @@ internal static class DataBenderApi
         if (store.Get(id) is not { } s) return Gone();
         var view = new ViewWindow(start ?? 0, end ?? 1);
 
-        await s.Gate.WaitAsync(ct);
+        if (!await s.EnterAsync(ct)) return Gone();
         try
         {
             var w = s.Wav;
@@ -158,7 +158,7 @@ internal static class DataBenderApi
         }
         finally
         {
-            s.Gate.Release();
+            s.Exit();
         }
     }
 
@@ -168,7 +168,7 @@ internal static class DataBenderApi
     {
         if (store.Get(id) is not { } s) return Gone();
 
-        await s.Gate.WaitAsync(ct);
+        if (!await s.EnterAsync(ct)) return Gone();
         try
         {
             var options = new DestructionOptions
@@ -240,7 +240,7 @@ internal static class DataBenderApi
         }
         finally
         {
-            s.Gate.Release();
+            s.Exit();
         }
     }
 
@@ -272,7 +272,7 @@ internal static class DataBenderApi
     {
         if (store.Get(id) is not { } s) return Gone();
 
-        await s.Gate.WaitAsync(ct);
+        if (!await s.EnterAsync(ct)) return Gone();
         try
         {
             string? label = step(s);
@@ -281,7 +281,7 @@ internal static class DataBenderApi
         }
         finally
         {
-            s.Gate.Release();
+            s.Exit();
         }
     }
 
@@ -316,14 +316,14 @@ internal static class DataBenderApi
         if (kind is not ("original" or "current")) return Results.NotFound();
 
         int version;
-        await s.Gate.WaitAsync(ct);
+        if (!await s.EnterAsync(ct)) return Gone();
         try
         {
             version = s.Version;
         }
         finally
         {
-            s.Gate.Release();
+            s.Exit();
         }
 
         SessionStream stream;
@@ -356,7 +356,7 @@ internal static class DataBenderApi
         if (store.Get(id) is not { } s) return Gone();
         if (!TryParseExport(format, out var kind)) return UnknownExport(format);
 
-        await s.Gate.WaitAsync(ct);
+        if (!await s.EnterAsync(ct)) return Gone();
         try
         {
             var disposition = new ContentDispositionHeaderValue("attachment");
@@ -370,7 +370,7 @@ internal static class DataBenderApi
         }
         finally
         {
-            s.Gate.Release();
+            s.Exit();
         }
     }
 
@@ -391,7 +391,7 @@ internal static class DataBenderApi
         if (chosen is null) return Results.Ok(new SavedDto(false, null, null));
         string path = WavType.Complete(chosen);
 
-        await s.Gate.WaitAsync(ct);
+        if (!await s.EnterAsync(ct)) return Gone();
         try
         {
             await ExportFile.WriteAsync(path, (stream, c) => WavExport.WriteAsync(s.Buffer, s.Wav, kind, stream, c), ct);
@@ -405,7 +405,7 @@ internal static class DataBenderApi
         }
         finally
         {
-            s.Gate.Release();
+            s.Exit();
         }
 
         return Results.Ok(new SavedDto(true, Path.GetFileName(path), path));

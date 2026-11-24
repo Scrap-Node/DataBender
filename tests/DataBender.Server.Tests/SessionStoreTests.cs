@@ -95,6 +95,56 @@ public sealed class SessionStoreTests
     }
 
     [Fact]
+    public async Task Remove_DoesNotWaitForARunningOperation_NorDeleteItsFolderUnderIt()
+    {
+        using var store = new SessionStore(new ManualClock());
+        var session = store.Add(NewSession(store));
+        File.WriteAllBytes(Path.Combine(session.Directory!, "source.wav"), [1, 2, 3]);
+        Assert.True(await session.EnterAsync()); // une passe tient le verrou
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        Assert.True(store.Remove(session.Id));
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(1), $"Remove a attendu {watch.Elapsed}");
+
+        // oubliée tout de suite, mais la passe finit sur son dossier intact
+        Assert.Null(store.Get(session.Id));
+        Assert.False(session.Closed);
+        Assert.True(File.Exists(Path.Combine(session.Directory!, "source.wav")));
+        Assert.Equal(1, store.Closing);
+
+        // une requête qui avait trouvé la session avant l'oubli attend son tour
+        var late = session.EnterAsync();
+        session.Exit(); // la passe rend le verrou : la session se ferme
+        Assert.False(await late); // fermée entre-temps : la requête répondra 404
+
+        await Eventually(() => !Directory.Exists(session.Directory) && store.Closing == 0);
+        Assert.True(session.Closed);
+    }
+
+    [Fact]
+    public async Task Dispose_WaitsForARunningOperation_BeforeDeletingTheRoot()
+    {
+        var store = new SessionStore(new ManualClock());
+        var session = store.Add(NewSession(store));
+        Assert.True(await session.EnterAsync());
+
+        var disposing = Task.Run(store.Dispose);
+        await Task.Delay(100);
+        Assert.False(disposing.IsCompleted);
+        Assert.True(Directory.Exists(session.Directory));
+
+        session.Exit();
+        await disposing;
+        Assert.False(Directory.Exists(store.Root));
+    }
+
+    private static async Task Eventually(Func<bool> condition)
+    {
+        for (int i = 0; i < 200 && !condition(); i++) await Task.Delay(10);
+        Assert.True(condition());
+    }
+
+    [Fact]
     public void Sweep_ForgetsOnlyIdleFiles()
     {
         var clock = new ManualClock();

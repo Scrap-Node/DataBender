@@ -8,6 +8,7 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace DataBender.Server.Tests;
 
@@ -307,6 +308,28 @@ public sealed class ApiTests : IAsyncLifetime
         var response = await _client.PostAsync($"/api/files/{file.Id}/export/save", null);
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Contains("application", await DetailAsync(response));
+    }
+
+    [Fact]
+    public async Task Delete_DuringAPass_AnswersAtOnce_AndLeavesThePassItsFolder()
+    {
+        var file = await UploadAsync(Wav(seconds: 1));
+        var store = _app.Services.GetRequiredService<SessionStore>();
+        var session = store.Get(file.Id)!;
+        Assert.True(await session.EnterAsync()); // une passe longue tient le verrou
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var deleted = await _client.DeleteAsync($"/api/files/{file.Id}");
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"DELETE a attendu {watch.Elapsed}");
+        Assert.True(File.Exists(Path.Combine(session.Directory!, "source.wav"))); // la passe lit toujours sa copie
+
+        var view = await _client.GetAsync($"/api/files/{file.Id}/view");
+        Assert.Equal(HttpStatusCode.NotFound, view.StatusCode);
+
+        session.Exit();
+        for (int i = 0; i < 200 && Directory.Exists(session.Directory); i++) await Task.Delay(10);
+        Assert.False(Directory.Exists(session.Directory));
     }
 
     [Fact]
