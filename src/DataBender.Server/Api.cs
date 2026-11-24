@@ -136,6 +136,7 @@ internal static class DataBenderApi
     /// </summary>
     private static async Task<IResult> ViewAsync(string id, double? start, double? end, SessionStore store, CancellationToken ct)
     {
+        if (start is double a && !double.IsFinite(a) || end is double b && !double.IsFinite(b)) return BadView();
         if (store.Get(id) is not { } s) return Gone();
         var view = new ViewWindow(start ?? 0, end ?? 1);
 
@@ -447,6 +448,12 @@ internal static class DataBenderApi
             detail: "L'audio détruit a changé depuis : recharge le lecteur.",
             statusCode: StatusCodes.Status409Conflict,
             title: "Audio périmé");
+
+    private static IResult BadView() =>
+        Results.Problem(
+            detail: "La fenêtre demandée doit être bornée par deux nombres finis.",
+            statusCode: StatusCodes.Status400BadRequest,
+            title: "Vue refusée");
 
     private static IResult Gone() =>
         Results.Problem(
