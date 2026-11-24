@@ -25,7 +25,8 @@ public static class Waveform
     /// Le signal est lu par fenêtres d'1 Mio : une vue dézoomée parcourt tout
     /// le fichier sans jamais le tenir en mémoire.
     /// </summary>
-    public static WaveformData Extract(ByteView fullData, WavFormat fmt, int buckets, ViewWindow view = default)
+    /// <exception cref="OperationCanceledException"><paramref name="ct"/> annulé : la vue n'est plus attendue.</exception>
+    public static WaveformData Extract(ByteView fullData, WavFormat fmt, int buckets, ViewWindow view = default, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(fullData);
         if (view.Span <= 0) view = ViewWindow.Full;
@@ -33,9 +34,7 @@ public static class Waveform
         var min = new float[buckets];
         var max = new float[buckets];
 
-        int bytesPerSample = Math.Max(1, fmt.BitsPerSample / 8);
-        int channels = Math.Max(1, fmt.Channels);
-        int frameSize = bytesPerSample * channels;
+        int frameSize = PcmCodec.FrameSize(fmt);
 
         long dataStart = fmt.DataOffset;
         long available = Math.Max(0, Math.Min(fmt.DataLength, fullData.Length - dataStart));
@@ -58,17 +57,9 @@ public static class Waveform
             float lo = float.MaxValue, hi = float.MinValue;
             for (long f = f0; f < f1;)
             {
+                ct.ThrowIfCancellationRequested();
                 var data = window.From(f, f1 - f, out int count);
-                for (int k = 0; k < count; k++)
-                {
-                    int baseOff = k * frameSize;
-                    float sum = 0f;
-                    for (int c = 0; c < channels; c++)
-                        sum += PcmCodec.Read(data.Slice(baseOff + c * bytesPerSample, bytesPerSample), fmt);
-                    float v = sum / channels;
-                    if (v < lo) lo = v;
-                    if (v > hi) hi = v;
-                }
+                PcmFrames.MinMax(data, count, fmt, ref lo, ref hi);
                 f += count;
             }
             if (lo == float.MaxValue) { lo = 0f; hi = 0f; }
