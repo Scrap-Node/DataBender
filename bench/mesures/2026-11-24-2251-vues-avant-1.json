@@ -1,0 +1,179 @@
+{
+  "Label": "vues-avant-1",
+  "Host": {
+    "Mod\u00E8le": "MacBook Air",
+    "Identifiant": "Mac16,12",
+    "Puce": "Apple M4",
+    "C\u0153urs": "10 (4 Performance and 6 Efficiency)",
+    "RAM": "16 GB",
+    "macOS": "27.2.1 (26B131)",
+    ".NET": ".NET 9.0.17"
+  },
+  "CheckpointPasses": [
+    1,
+    10,
+    20
+  ],
+  "MaxGb": 4,
+  "Commit": "c60898a",
+  "CoreCommit": "a9592d9",
+  "Scenarios": [
+    {
+      "File": "/Users/comechaslerie/scrapnode-perf/.tmp-db-impl/bench-data/bench-256.wav",
+      "Bytes": 268435456,
+      "Seconds": 1398.1011041,
+      "Start": {
+        "LiveBytes": 719704,
+        "HeapBytes": 582280,
+        "FootprintBytes": 46072672
+      },
+      "Load": {
+        "Ms": 1489.3625,
+        "PeakFootprintDeltaBytes": 19251200,
+        "AllocatedBytes": 4636312
+      },
+      "Loaded": {
+        "LiveBytes": 4650776,
+        "HeapBytes": 3477808,
+        "FootprintBytes": 65356640
+      },
+      "PassMs": [
+        919.3023,
+        837.7203,
+        484.1343,
+        489.916,
+        596.9804,
+        587.2778,
+        573.5257,
+        648.5384,
+        995.4706,
+        516.0512,
+        344.3111,
+        316.9232,
+        327.8689,
+        337.5727,
+        348.0426,
+        362.7457,
+        376.3002,
+        379.1877,
+        402.599,
+        409.3537
+      ],
+      "Checkpoints": [
+        {
+          "Passes": 1,
+          "Memory": {
+            "LiveBytes": 5181360,
+            "HeapBytes": 3821952,
+            "FootprintBytes": 71746448
+          },
+          "ZoomedView": {
+            "Ms": 68.8854,
+            "PeakFootprintDeltaBytes": 540672,
+            "AllocatedBytes": 888184
+          },
+          "WholeView": {
+            "Ms": 1297.0187,
+            "PeakFootprintDeltaBytes": 458752,
+            "AllocatedBytes": 606448
+          },
+          "Export": {
+            "Ms": 500.3328,
+            "PeakFootprintDeltaBytes": 1327104,
+            "AllocatedBytes": 1193992
+          },
+          "Undo": {
+            "Ms": 3.7164,
+            "PeakFootprintDeltaBytes": 81920,
+            "AllocatedBytes": 39880
+          },
+          "Redo": {
+            "Ms": 4.024,
+            "PeakFootprintDeltaBytes": 32768,
+            "AllocatedBytes": 12520
+          },
+          "MergedPasses": 0,
+          "DiskBytes": 315252960
+        },
+        {
+          "Passes": 10,
+          "Memory": {
+            "LiveBytes": 9278904,
+            "HeapBytes": 12787720,
+            "FootprintBytes": 84771752
+          },
+          "ZoomedView": {
+            "Ms": 51.6732,
+            "PeakFootprintDeltaBytes": 147480,
+            "AllocatedBytes": 757184
+          },
+          "WholeView": {
+            "Ms": 1218.7336,
+            "PeakFootprintDeltaBytes": 32768,
+            "AllocatedBytes": 779728
+          },
+          "Export": {
+            "Ms": 272.6615,
+            "PeakFootprintDeltaBytes": 49128,
+            "AllocatedBytes": 1136568
+          },
+          "Undo": {
+            "Ms": 1.1941,
+            "PeakFootprintDeltaBytes": 49176,
+            "AllocatedBytes": 10448
+          },
+          "Redo": {
+            "Ms": 1.0659,
+            "PeakFootprintDeltaBytes": 0,
+            "AllocatedBytes": 10464
+          },
+          "MergedPasses": 0,
+          "DiskBytes": 735445668
+        },
+        {
+          "Passes": 20,
+          "Memory": {
+            "LiveBytes": 9321568,
+            "HeapBytes": 12811192,
+            "FootprintBytes": 88327080
+          },
+          "ZoomedView": {
+            "Ms": 36.8191,
+            "PeakFootprintDeltaBytes": 32768,
+            "AllocatedBytes": 887256
+          },
+          "WholeView": {
+            "Ms": 1353.271,
+            "PeakFootprintDeltaBytes": 16384,
+            "AllocatedBytes": 781016
+          },
+          "Export": {
+            "Ms": 407.0492,
+            "PeakFootprintDeltaBytes": 147456,
+            "AllocatedBytes": 1203592
+          },
+          "Undo": {
+            "Ms": 1.7462,
+            "PeakFootprintDeltaBytes": 540672,
+            "AllocatedBytes": 1059112
+          },
+          "Redo": {
+            "Ms": 1.5095,
+            "PeakFootprintDeltaBytes": 32768,
+            "AllocatedBytes": 10528
+          },
+          "MergedPasses": 0,
+          "DiskBytes": 1202182680
+        }
+      ],
+      "Reset": {
+        "Ms": 49.6334,
+        "PeakFootprintDeltaBytes": 65536,
+        "AllocatedBytes": 13616
+      },
+      "Stopped": null,
+      "LoadBefore": 54.01025390625,
+      "LoadAfter": 41.45654296875
+    }
+  ]
+}

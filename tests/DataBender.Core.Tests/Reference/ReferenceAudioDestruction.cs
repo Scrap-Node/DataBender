@@ -9,6 +9,9 @@ namespace DataBender.Core.Tests.Reference;
 // avec le ToRuns du cœur de la même époque. Seules ses entrées changent de
 // type : l'état courant en octets et les écritures brutes de la passe, au
 // lieu du FileBuffer et des ByteEdit, qui disparaissent au lot 2.
+//
+// Il filtre avec la copie du filtre d'avant (ReferenceBandFilter), et non
+// avec BandFilter : l'oracle ne dépend pas du code qu'il vérifie.
 
 /// <summary>Une écriture : son offset, les octets d'avant, ceux d'après.</summary>
 // Depuis DataGlitchCore 0.4.0, WavFormat porte des offsets long : seules des
@@ -104,7 +107,7 @@ internal static class ReferenceAudioDestruction
                     delta[f - lo] = d - b;
                 }
 
-                BandFilter.ConfineToBand(delta, wav.SampleRate, lowHz, highHz);
+                ReferenceBandFilter.ConfineToBand(delta, wav.SampleRate, lowHz, highHz);
 
                 // n'écrire que l'intérieur : les bords servent d'amorce au filtre
                 int writeEnd = Math.Min(frames, chunk + ChunkFrames);

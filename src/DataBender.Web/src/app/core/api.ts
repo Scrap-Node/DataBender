@@ -24,6 +24,11 @@ export interface History {
   changedPct: number;
   /** Avance à chaque changement de l'état courant. */
   version: number;
+  /**
+   * Passes fusionnées au-delà de 20 : toujours appliquées, elles ne
+   * s'annulent plus une à une, mais le retour à l'original les efface.
+   */
+  mergedPasses: number;
 }
 
 export interface FileInfo {
@@ -140,8 +145,9 @@ export class DataBenderApi {
     });
   }
 
-  view(id: string, start: number, end: number): Promise<ViewData> {
-    return this.json(`/api/files/${id}/view?start=${start}&end=${end}`);
+  /** Les rendus d'une fenêtre. Abandonnée par `signal`, la requête s'arrête aussi côté serveur. */
+  view(id: string, start: number, end: number, signal?: AbortSignal): Promise<ViewData> {
+    return this.json(`/api/files/${id}/view?start=${start}&end=${end}`, { signal });
   }
 
   pass(id: string, request: PassRequest): Promise<PassResult> {

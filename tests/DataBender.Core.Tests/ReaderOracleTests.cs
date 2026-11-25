@@ -58,6 +58,8 @@ public sealed class ReaderOracleTests
 
         // des octets détruits, en-tête compris parfois : les lectures repartent de l'état courant
         var journal = new OperationJournal(buffer);
+        var cache = new EnvelopeCache();
+        CheckView(rng, buffer, journal, wav, bytes, bytes, cache);
         var options = new DestructionOptions
         {
             Operator = (DestructionOperator)rng.Next(7),
@@ -80,6 +82,8 @@ public sealed class ReaderOracleTests
             Assert.Equal(
                 ReferenceSpectrogram.Compute(current, wav, columns, rows, view).Cells,
                 Spectrogram.Compute(buffer.Current, wav, columns, rows, view).Cells);
+
+            CheckView(rng, buffer, journal, wav, bytes, current, cache);
         }
 
         var reference = new ReferenceBytes(bytes, current);
@@ -164,6 +168,21 @@ public sealed class ReaderOracleTests
             Assert.True(expected[i].Offset == actual[i].Offset && expected[i].NewBytes.AsSpan().SequenceEqual(actual[i].New), $"plage {i} différente");
     }
 
+    /// <summary>La vue lue d'un seul passage (ViewRender) rend ce que rendaient les calculs séparés d'avant.</summary>
+    private static void CheckView(Random rng, FileBuffer buffer, OperationJournal journal, WavFormat wav, byte[] original, byte[] current, EnvelopeCache cache)
+    {
+        var view = RandomView(rng);
+        int buckets = rng.Next(1, 700), columns = rng.Next(1, 60), rows = rng.Next(1, 70);
+        var r = ViewRender.Render(buffer, journal, wav, view, buckets, columns, rows, cache);
+        if (view.Span <= 0) view = ViewWindow.Full;
+        AssertSame(ReferenceWaveform.Extract(original, wav, buckets, view), r.Original);
+        AssertSame(ReferenceWaveform.Extract(current, wav, buckets, view), r.Current);
+        long from = wav.DataOffset + (long)(view.Start * wav.DataLength);
+        long length = Math.Max(1, (long)(view.Span * wav.DataLength));
+        Assert.True(Bits.Same(DiffMap.Compute(original, current, buckets, (int)from, (int)length), r.Diff), "diff");
+        Assert.Equal(ReferenceSpectrogram.Compute(current, wav, columns, rows, view).Cells, r.Spectro.Cells);
+    }
+
     private static ViewWindow RandomView(Random rng) => rng.Next(4) switch
     {
         0 => ViewWindow.Full,
@@ -173,8 +192,8 @@ public sealed class ReaderOracleTests
 
     private static void AssertSame(WaveformData expected, WaveformData actual)
     {
-        Assert.Equal(expected.Min, actual.Min);
-        Assert.Equal(expected.Max, actual.Max);
+        Assert.True(Bits.Same(expected.Min, actual.Min), "min");
+        Assert.True(Bits.Same(expected.Max, actual.Max), "max");
     }
 }
 

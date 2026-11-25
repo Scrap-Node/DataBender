@@ -89,6 +89,25 @@ public class WavExportTests
     }
 
     [Fact]
+    public async Task Repaired_FixesTheFactChunkOfAFloatCutAtTheCap()
+    {
+        // flottant stéréo, 1000 frames annoncées par "fact", comme l'écrit ffmpeg ; coupé au cap après 300
+        var data = Float32(Enumerable.Range(0, 2000).Select(i => MathF.Sin(i * 0.1f) * 0.5f).ToArray());
+        var wav = Wav(Fmt(3, 2, 48000, 32), data, beforeData: Chunk("fact", U32(1000)));
+        int dataOffset = (int)MediaProbe.Probe(wav.View()).Wav!.DataOffset;
+        var buffer = FileBuffer.FromBytes("essai.wav", wav[..(dataOffset + 300 * 8 + 5)]);
+
+        var bytes = await ExportAsync(buffer, WavExportKind.Repaired);
+
+        Assert.Equal(300u, Fact(bytes));
+        Assert.Equal(dataOffset + 300 * 8, bytes.Length);
+        // entier, il annonce déjà le bon compte : le réparé reste le brut
+        var whole = Load(wav);
+        Assert.Equal(1000u, Fact(await ExportAsync(whole, WavExportKind.Repaired)));
+        Assert.Equal(await ExportAsync(whole, WavExportKind.Raw), await ExportAsync(whole, WavExportKind.Repaired));
+    }
+
+    [Fact]
     public async Task Repaired_TamesFloatsAcrossChunkBoundaries()
     {
         // plus d'un morceau d'écriture (1 Mo) : chaque échantillon doit être vu
@@ -186,13 +205,14 @@ public class WavExportTests
         return b;
     }
 
-    /// <summary>WAV à en-tête de 44 octets ; tailles forçables, chunk après "data", octets après la racine.</summary>
+    /// <summary>WAV à en-tête de 44 octets ; tailles forçables, chunk avant ou après "data", octets après la racine.</summary>
     private static byte[] Wav(byte[] fmt, byte[] data, uint? riffSize = null, uint? dataSize = null,
-                              byte[]? chunkAfterData = null, byte[]? afterRiff = null)
+                              byte[]? chunkAfterData = null, byte[]? afterRiff = null, byte[]? beforeData = null)
     {
         var ms = new MemoryStream();
         ms.Write("RIFF"u8); ms.Write(new byte[4]); ms.Write("WAVEfmt "u8);
         ms.Write(U32((uint)fmt.Length)); ms.Write(fmt);
+        if (beforeData is not null) ms.Write(beforeData);
         ms.Write("data"u8); ms.Write(U32(dataSize ?? (uint)data.Length)); ms.Write(data);
         if (data.Length % 2 != 0) ms.WriteByte(0);
         if (chunkAfterData is not null) ms.Write(chunkAfterData);
@@ -209,6 +229,27 @@ public class WavExportTests
         var b = new byte[4];
         BinaryPrimitives.WriteUInt32LittleEndian(b, v);
         return b;
+    }
+
+    /// <summary>Le nombre de frames du chunk "fact".</summary>
+    private static uint Fact(byte[] wav)
+    {
+        for (int pos = 12; pos + 12 <= wav.Length;)
+        {
+            uint size = BinaryPrimitives.ReadUInt32LittleEndian(wav.AsSpan(pos + 4));
+            if (wav.AsSpan(pos, 4).SequenceEqual("fact"u8)) return BinaryPrimitives.ReadUInt32LittleEndian(wav.AsSpan(pos + 8));
+            pos += 8 + (int)size + (int)(size & 1);
+        }
+        throw new InvalidOperationException("pas de chunk fact");
+    }
+
+    private static byte[] Chunk(string id, byte[] content)
+    {
+        var c = new byte[8 + content.Length + (content.Length & 1)];
+        Encoding.ASCII.GetBytes(id).CopyTo(c, 0);
+        BinaryPrimitives.WriteInt32LittleEndian(c.AsSpan(4), content.Length);
+        content.CopyTo(c, 8);
+        return c;
     }
 
     private static byte[] Chunk(string id, int size, byte fill)

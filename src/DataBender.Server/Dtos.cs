@@ -13,8 +13,13 @@ public sealed record WaveDto(float[] Min, float[] Max);
 /// <summary>Spectrogramme : colonnes × lignes, une intensité 0-255 par case, ligne 0 = grave.</summary>
 public sealed record SpectroDto(byte[] Cells, int Columns, int Rows);
 
-/// <summary>État du journal, renvoyé après chaque changement des octets.</summary>
-public sealed record HistoryDto(int Passes, bool CanUndo, bool CanRedo, long TotalChanged, double ChangedPct, int Version);
+/// <summary>
+/// État du journal, renvoyé après chaque changement des octets.
+/// <see cref="Passes"/> compte les passes annulables ; <see cref="MergedPasses"/>,
+/// celles qui ont fusionné au-delà de 20 (spec §7) : toujours appliquées, elles
+/// ne s'annulent plus une à une, mais le retour à l'original les efface.
+/// </summary>
+public sealed record HistoryDto(int Passes, bool CanUndo, bool CanRedo, long TotalChanged, double ChangedPct, int Version, long MergedPasses);
 
 /// <summary>Un fichier tout juste chargé.</summary>
 public sealed record FileDto(

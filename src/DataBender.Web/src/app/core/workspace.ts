@@ -12,8 +12,22 @@ import {
 } from './api';
 import { SLIDER_MAX, sliderToHz } from './frequency-scale';
 import { formatBytes, formatSeconds } from './format';
+import { canReset, passesInForce } from './history';
 import { Player, type Track } from './player';
 import { ViewWindow } from './view-window';
+
+/**
+ * Silence minimal, en millisecondes, au bout duquel un geste de zoom ou de
+ * défilement est jugé fini : une vue encore en route pour une fenêtre
+ * dépassée est alors abandonnée. Il s'allonge avec le rythme du geste
+ * ({@link VIEW_SETTLE_RHYTHM} fois l'écart le plus long entre ses derniers
+ * crans), jusqu'à {@link VIEW_SETTLE_MAX_MS}.
+ */
+export const VIEW_SETTLE_MS = 100;
+export const VIEW_SETTLE_MAX_MS = 500;
+export const VIEW_SETTLE_RHYTHM = 2.5;
+/** Crans dont l'écart donne le rythme du geste. */
+const VIEW_RHYTHM_STEPS = 4;
 
 /**
  * L'état de l'écran et ce qui le fait bouger : le fichier chargé, la fenêtre
@@ -79,9 +93,19 @@ export class Workspace {
   readonly nyquist = computed(() => this.file()?.nyquist ?? 22050);
   readonly bandIsFull = computed(() => this.bandLow() === 0 && this.bandHigh() === SLIDER_MAX);
   readonly totalSeconds = computed(() => this.file()?.durationSeconds ?? 0);
+  /** Revenir à l'original efface des passes : annulables, ou fusionnées et toujours appliquées. */
+  readonly canReset = computed(() => canReset(this.history()));
+  /** Les passes en vigueur, fusionnées comprises. */
+  readonly passCount = computed(() => passesInForce(this.history()));
 
   private viewInFlight = false;
   private viewPending = false;
+  private viewAbort: AbortController | null = null;
+  private viewSettle: ReturnType<typeof setTimeout> | undefined;
+  /** La vue en route remplace une vue abandonnée : elle arrive quoi qu'il en soit. */
+  private viewProtected = false;
+  private viewLastAsked = 0;
+  private readonly viewGaps: number[] = [];
 
   constructor() {
     this.player.provider = (track) => this.trackUrl(track);
@@ -117,6 +141,7 @@ export class Workspace {
       const info = await this.api.upload(file, this.maxMb());
       if (previous) void this.api.remove(previous.id);
       this.player.reset();
+      this.player.duration = info.durationSeconds;
       this.file.set(info);
       this.history.set(info.history);
       this.region.set({ start: 0, end: 1 });
@@ -187,18 +212,59 @@ export class Workspace {
    * Un seul calcul en vol : les crans de molette arrivés entre-temps sont
    * fusionnés dans la fenêtre demandée, sinon la file s'allongerait plus vite
    * qu'elle ne se vide et le zoom continuerait après l'arrêt du geste.
+   *
+   * Pendant le geste, la vue en route arrive et s'affiche au passage. Dès
+   * qu'il s'arrête, une vue encore en route pour une fenêtre dépassée est
+   * abandonnée, et le serveur cesse de la calculer : la dernière fenêtre
+   * part tout de suite au lieu d'attendre la fin d'un calcul devenu inutile.
+   *
+   * Un geste lent (un cran toutes les 100 à 250 ms) n'est pas fini entre deux
+   * crans : le silence qui le termine se cale sur son rythme. Et une vue
+   * lancée à la place d'une vue abandonnée n'est jamais abandonnée à son
+   * tour : un geste, quel qu'il soit, voit toujours ses vues arriver.
    */
   async refreshView(): Promise<void> {
+    const now = Date.now();
+    if (this.viewLastAsked) {
+      this.viewGaps.push(now - this.viewLastAsked);
+      if (this.viewGaps.length > VIEW_RHYTHM_STEPS) this.viewGaps.shift();
+    }
+    this.viewLastAsked = now;
     this.viewPending = true;
-    if (this.viewInFlight) return;
+    if (this.viewInFlight) {
+      clearTimeout(this.viewSettle);
+      const settle = Math.min(
+        VIEW_SETTLE_MAX_MS,
+        Math.max(VIEW_SETTLE_MS, VIEW_SETTLE_RHYTHM * Math.max(0, ...this.viewGaps)),
+      );
+      this.viewSettle = setTimeout(() => {
+        if (this.viewPending && !this.viewProtected) this.viewAbort?.abort();
+      }, settle);
+      return;
+    }
     this.viewInFlight = true;
+    let afterAbort = false;
     try {
       while (this.viewPending) {
         this.viewPending = false;
         const file = this.file();
         if (!file) break;
         const target = this.target();
-        const data = await this.api.view(file.id, target.start, target.end);
+        const abort = new AbortController();
+        this.viewAbort = abort;
+        this.viewProtected = afterAbort;
+        afterAbort = false;
+        let data: ViewData;
+        try {
+          data = await this.api.view(file.id, target.start, target.end, abort.signal);
+        } catch (e) {
+          // abandonnée pour une fenêtre plus récente : celle-ci part aussitôt
+          if (abort.signal.aborted) {
+            afterAbort = true;
+            continue;
+          }
+          throw e;
+        }
         if (this.file()?.id !== file.id) break;
         this.data.set(data);
         this.shown.set(new ViewWindow(data.start, data.end));
@@ -207,6 +273,8 @@ export class Workspace {
       this.status.set(message(e));
     } finally {
       this.viewInFlight = false;
+      this.viewAbort = null;
+      clearTimeout(this.viewSettle);
     }
   }
 
@@ -236,6 +304,8 @@ export class Workspace {
         bandHighHz: sliderToHz(high, nyquist),
         preRollSeconds: this.preRollTenths() / 10,
       });
+      // un autre fichier a été chargé pendant la passe : ce résultat n'est pas le sien
+      if (this.file()?.id !== file.id) return;
       this.history.set(result.history);
       if (!result.applied) {
         this.status.set('Aucun bloc touché : augmente la densité ou élargis la zone.');
@@ -256,12 +326,13 @@ export class Workspace {
       }
       this.status.set(status);
       await this.refreshView();
+      if (this.file()?.id !== file.id) return;
 
       // posée tout de suite, la piste détruite se bascule au clic droit sans attendre :
       // le lecteur n'en lit que l'en-tête, quelle que soit la taille du fichier
       this.preload('dest');
     } catch (e) {
-      this.status.set(message(e));
+      if (this.file()?.id === file.id) this.status.set(message(e));
     } finally {
       this.busy.set(false);
     }
@@ -319,13 +390,15 @@ export class Workspace {
     this.busy.set(true);
     try {
       const result = await this.api.step(file.id, step);
+      // un autre fichier a été chargé entre-temps : ce résultat n'est pas le sien
+      if (this.file()?.id !== file.id) return;
       this.history.set(result.history);
       if (!result.changed) return;
       this.status.set(done);
       this.player.invalidate('dest');
       await this.refreshView();
     } catch (e) {
-      this.status.set(message(e));
+      if (this.file()?.id === file.id) this.status.set(message(e));
     } finally {
       this.busy.set(false);
     }

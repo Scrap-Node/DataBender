@@ -129,36 +129,32 @@ internal static class DataBenderApi
 
     // ---------- rendu ----------
 
+    /// <summary>
+    /// Les rendus d'une fenêtre, lus d'un seul passage (<see cref="ViewRender"/>).
+    /// Une vue que le front abandonne (le zoom est allé plus loin) s'arrête
+    /// en route : elle ne tient plus le verrou pour rien.
+    /// </summary>
     private static async Task<IResult> ViewAsync(string id, double? start, double? end, SessionStore store, CancellationToken ct)
     {
+        if (start is double a && !double.IsFinite(a) || end is double b && !double.IsFinite(b)) return BadView();
         if (store.Get(id) is not { } s) return Gone();
         var view = new ViewWindow(start ?? 0, end ?? 1);
 
-        await s.Gate.WaitAsync(ct);
+        if (!await s.EnterAsync(ct)) return Gone();
         try
         {
-            var w = s.Wav;
-            var original = Waveform.Extract(s.Buffer.Original, w, Buckets, view);
-            var current = Waveform.Extract(s.Buffer.Current, w, Buckets, view);
-            var spectro = Spectrogram.Compute(s.Buffer.Current, w, SpectroColumns, SpectroRows, view);
-
-            // diff limitée à la fenêtre visible, alignée sur les courbes ; au-delà
-            // de 4 Mio par colonne, le cœur la lit dans ses compteurs
-            long from = w.DataOffset + (long)(view.Start * w.DataLength);
-            long length = Math.Max(1, (long)(view.Span * w.DataLength));
-            var diff = DiffMap.Compute(s.Buffer, Buckets, from, length);
-
+            var r = ViewRender.Render(s.Buffer, s.Journal, s.Wav, view, Buckets, SpectroColumns, SpectroRows, s.Originals, ct);
             return Results.Ok(new ViewDto(
                 view.Start,
                 view.End,
-                new WaveDto(original.Min, original.Max),
-                new WaveDto(current.Min, current.Max),
-                diff,
-                new SpectroDto(spectro.Cells, spectro.Columns, spectro.Rows)));
+                new WaveDto(r.Original.Min, r.Original.Max),
+                new WaveDto(r.Current.Min, r.Current.Max),
+                r.Diff,
+                new SpectroDto(r.Spectro.Cells, r.Spectro.Columns, r.Spectro.Rows)));
         }
         finally
         {
-            s.Gate.Release();
+            s.Exit();
         }
     }
 
@@ -168,7 +164,7 @@ internal static class DataBenderApi
     {
         if (store.Get(id) is not { } s) return Gone();
 
-        await s.Gate.WaitAsync(ct);
+        if (!await s.EnterAsync(ct)) return Gone();
         try
         {
             var options = new DestructionOptions
@@ -240,7 +236,7 @@ internal static class DataBenderApi
         }
         finally
         {
-            s.Gate.Release();
+            s.Exit();
         }
     }
 
@@ -272,7 +268,7 @@ internal static class DataBenderApi
     {
         if (store.Get(id) is not { } s) return Gone();
 
-        await s.Gate.WaitAsync(ct);
+        if (!await s.EnterAsync(ct)) return Gone();
         try
         {
             string? label = step(s);
@@ -281,7 +277,7 @@ internal static class DataBenderApi
         }
         finally
         {
-            s.Gate.Release();
+            s.Exit();
         }
     }
 
@@ -296,7 +292,7 @@ internal static class DataBenderApi
         long changed = s.Journal.ChangedBytes(w.DataOffset, w.DataLength);
         // même calcul qu'avant, en simple précision, pour afficher le même pourcentage
         double pct = w.DataLength > 0 ? (float)changed / w.DataLength * 100.0 : 0;
-        return new HistoryDto(s.Journal.History.Count, s.Journal.CanUndo, s.Journal.CanRedo, s.TotalChanged, pct, s.Version);
+        return new HistoryDto(s.Journal.History.Count, s.Journal.CanUndo, s.Journal.CanRedo, s.TotalChanged, pct, s.Version, s.Journal.MergedPasses);
     }
 
     // ---------- écoute et export ----------
@@ -316,14 +312,14 @@ internal static class DataBenderApi
         if (kind is not ("original" or "current")) return Results.NotFound();
 
         int version;
-        await s.Gate.WaitAsync(ct);
+        if (!await s.EnterAsync(ct)) return Gone();
         try
         {
             version = s.Version;
         }
         finally
         {
-            s.Gate.Release();
+            s.Exit();
         }
 
         SessionStream stream;
@@ -341,7 +337,29 @@ internal static class DataBenderApi
         }
 
         response.Headers.CacheControl = "no-store";
-        return Results.Stream(stream, "audio/wav", entityTag: tag, enableRangeProcessing: true);
+        return new AudioResult(Results.Stream(stream, "audio/wav", entityTag: tag, enableRangeProcessing: true), s);
+    }
+
+    /// <summary>
+    /// Le flux de l'écoute, lu une fois le verrou rendu : si le fichier est
+    /// oublié entre-temps (DELETE, éviction), sa première lecture échoue. Tant
+    /// que la réponse n'a pas commencé, c'est un 404, comme ailleurs dans
+    /// l'API, et non une erreur 500 ; commencée, elle s'interrompt.
+    /// </summary>
+    internal sealed class AudioResult(IResult inner, Session session) : IResult
+    {
+        public async Task ExecuteAsync(HttpContext context)
+        {
+            try
+            {
+                await inner.ExecuteAsync(context);
+            }
+            catch (IOException) when (session.Closed && !context.Response.HasStarted)
+            {
+                context.Response.Clear();
+                await Gone().ExecuteAsync(context);
+            }
+        }
     }
 
     private static readonly SaveFileType WavType = new("Audio WAV", ".wav");
@@ -356,7 +374,7 @@ internal static class DataBenderApi
         if (store.Get(id) is not { } s) return Gone();
         if (!TryParseExport(format, out var kind)) return UnknownExport(format);
 
-        await s.Gate.WaitAsync(ct);
+        if (!await s.EnterAsync(ct)) return Gone();
         try
         {
             var disposition = new ContentDispositionHeaderValue("attachment");
@@ -370,7 +388,7 @@ internal static class DataBenderApi
         }
         finally
         {
-            s.Gate.Release();
+            s.Exit();
         }
     }
 
@@ -391,7 +409,7 @@ internal static class DataBenderApi
         if (chosen is null) return Results.Ok(new SavedDto(false, null, null));
         string path = WavType.Complete(chosen);
 
-        await s.Gate.WaitAsync(ct);
+        if (!await s.EnterAsync(ct)) return Gone();
         try
         {
             await ExportFile.WriteAsync(path, (stream, c) => WavExport.WriteAsync(s.Buffer, s.Wav, kind, stream, c), ct);
@@ -405,7 +423,7 @@ internal static class DataBenderApi
         }
         finally
         {
-            s.Gate.Release();
+            s.Exit();
         }
 
         return Results.Ok(new SavedDto(true, Path.GetFileName(path), path));
@@ -452,6 +470,12 @@ internal static class DataBenderApi
             detail: "L'audio détruit a changé depuis : recharge le lecteur.",
             statusCode: StatusCodes.Status409Conflict,
             title: "Audio périmé");
+
+    private static IResult BadView() =>
+        Results.Problem(
+            detail: "La fenêtre demandée doit être bornée par deux nombres finis.",
+            statusCode: StatusCodes.Status400BadRequest,
+            title: "Vue refusée");
 
     private static IResult Gone() =>
         Results.Problem(
