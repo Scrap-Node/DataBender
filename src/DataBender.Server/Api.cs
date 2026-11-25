@@ -341,7 +341,29 @@ internal static class DataBenderApi
         }
 
         response.Headers.CacheControl = "no-store";
-        return Results.Stream(stream, "audio/wav", entityTag: tag, enableRangeProcessing: true);
+        return new AudioResult(Results.Stream(stream, "audio/wav", entityTag: tag, enableRangeProcessing: true), s);
+    }
+
+    /// <summary>
+    /// Le flux de l'écoute, lu une fois le verrou rendu : si le fichier est
+    /// oublié entre-temps (DELETE, éviction), sa première lecture échoue. Tant
+    /// que la réponse n'a pas commencé, c'est un 404, comme ailleurs dans
+    /// l'API, et non une erreur 500 ; commencée, elle s'interrompt.
+    /// </summary>
+    internal sealed class AudioResult(IResult inner, Session session) : IResult
+    {
+        public async Task ExecuteAsync(HttpContext context)
+        {
+            try
+            {
+                await inner.ExecuteAsync(context);
+            }
+            catch (IOException) when (session.Closed && !context.Response.HasStarted)
+            {
+                context.Response.Clear();
+                await Gone().ExecuteAsync(context);
+            }
+        }
     }
 
     private static readonly SaveFileType WavType = new("Audio WAV", ".wav");
