@@ -59,22 +59,32 @@ public sealed class ConfineToBandTests
         if (bursts) Assert.True(scratch.Skipped > scratch.Filtered, $"{scratch.Skipped} fenêtres sautées, {scratch.Filtered} filtrées");
     }
 
-    public static TheoryData<int, int, int, long, double> Passes() => new()
+    public static TheoryData<ushort, int, int, int, int, long, double> Passes() => new()
     {
-        // canaux, frames d'une tranche, fils, budget, densité
-        { 1, 4096, 1, 64L << 20, 0.05 },
-        { 1, 4096, 4, 64L << 20, 0.05 },
-        { 2, 8192, 3, 64L << 20, 0.002 },
-        { 3, 4096, 4, 64L << 20, 0.15 },
-        { 2, 1 << 19, 4, 64L << 20, 0.01 },   // la taille de l'app : une seule tranche en vol pour ce fichier
-        { 2, 4096, 4, 300_000, 0.05 },        // budget serré : moins de tranches en vol, moins de fils
+        // format (tag, bits), canaux, frames d'une tranche, fils, budget, densité
+        { 1, 16, 1, 4096, 1, 64L << 20, 0.05 },
+        { 1, 16, 1, 4096, 4, 64L << 20, 0.05 },
+        { 1, 16, 2, 8192, 3, 64L << 20, 0.002 },
+        { 1, 16, 3, 4096, 4, 64L << 20, 0.15 },
+        { 1, 16, 2, 1 << 19, 4, 64L << 20, 0.01 },   // la taille de l'app : une seule tranche en vol pour ce fichier
+        { 1, 16, 2, 4096, 4, 300_000, 0.05 },        // budget serré : moins de tranches en vol, moins de fils
+        { 1, 8, 1, 4096, 1, 64L << 20, 0.05 },
+        { 1, 8, 2, 4096, 3, 64L << 20, 0.05 },
+        { 1, 24, 1, 4096, 2, 64L << 20, 0.05 },
+        { 1, 24, 2, 4096, 4, 64L << 20, 0.002 },
+        { 1, 24, 6, 4096, 4, 64L << 20, 0.05 },
+        { 1, 32, 2, 4096, 1, 64L << 20, 0.05 },
+        { 1, 32, 2, 4096, 4, 64L << 20, 0.05 },
+        { 3, 32, 1, 4096, 3, 64L << 20, 0.05 },
+        { 3, 32, 2, 4096, 4, 64L << 20, 0.15 },      // flottants aberrants compris : le XOR en fait des NaN et des infinis
+        { 3, 32, 2, 4096, 1, 64L << 20, 0.002 },
     };
 
     [Theory]
     [MemberData(nameof(Passes))]
-    public void A_Parallel_Pass_Gives_The_Same_Bytes_As_Before(int channels, int chunkFrames, int workers, long budget, double density)
+    public void A_Parallel_Pass_Gives_The_Same_Bytes_As_Before(ushort tag, int bits, int channels, int chunkFrames, int workers, long budget, double density)
     {
-        var wav = ToneWav.Build(channels, frames: 200_000, seed: channels * 7 + workers);
+        var wav = ToneWav.Build(tag, bits, channels, frames: 200_000, seed: channels * 7 + workers + bits);
         var buffer = FileBuffer.FromBytes("essai.wav", (byte[])wav.Clone());
         var header = MediaProbe.Probe(buffer.Original);
         var band = new BandSelection { LowHz = 300, HighHz = 2500 };
@@ -90,6 +100,7 @@ public sealed class ConfineToBandTests
         using var confined = AudioDestruction.ConfineToBand(buffer, header.Wav!, raw, band,
             new AudioDestruction.ConfineOptions(chunkFrames, workers, budget), out var stats)!;
 
+        // l'oracle filtre avec la copie du filtre d'avant : il ne dépend pas du code vérifié
         var rawWrites = raw.Writes().Select(w => new ReferenceEdit((int)w.Offset, w.Old, w.New)).ToList();
         var expected = ReferenceAudioDestruction.ConfineToBand(wav, header.Wav!, rawWrites, band);
         var actual = confined.Writes();
@@ -125,29 +136,45 @@ public sealed class ConfineToBandTests
     }
 }
 
-/// <summary>Un WAV 16 bits à 44,1 kHz, sinus et bruit, du nombre de canaux voulu.</summary>
+/// <summary>Un WAV à 44,1 kHz, sinus et bruit, dans le format et le nombre de canaux voulus.</summary>
 internal static class ToneWav
 {
-    public static byte[] Build(int channels, int frames, int seed)
+    public static byte[] Build(int channels, int frames, int seed) => Build(1, 16, channels, frames, seed);
+
+    public static byte[] Build(ushort tag, int bits, int channels, int frames, int seed)
     {
         const int rate = 44100;
-        int frameSize = 2 * channels;
+        int bytesPerSample = bits / 8, frameSize = bytesPerSample * channels;
         var rng = new Random(seed);
         var wav = new byte[44 + frames * frameSize];
         "RIFF"u8.CopyTo(wav);
         BitConverter.GetBytes(36 + frames * frameSize).CopyTo(wav, 4);
         "WAVEfmt "u8.CopyTo(wav.AsSpan(8));
         BitConverter.GetBytes(16).CopyTo(wav, 16);
-        BitConverter.GetBytes((short)1).CopyTo(wav, 20);
+        BitConverter.GetBytes(tag).CopyTo(wav, 20);
         BitConverter.GetBytes((short)channels).CopyTo(wav, 22);
         BitConverter.GetBytes(rate).CopyTo(wav, 24);
         BitConverter.GetBytes(rate * frameSize).CopyTo(wav, 28);
         BitConverter.GetBytes((short)frameSize).CopyTo(wav, 32);
-        BitConverter.GetBytes((short)16).CopyTo(wav, 34);
+        BitConverter.GetBytes((short)bits).CopyTo(wav, 34);
         "data"u8.CopyTo(wav.AsSpan(36));
         BitConverter.GetBytes(frames * frameSize).CopyTo(wav, 40);
-        for (int i = 44; i + 2 <= wav.Length; i += 2)
-            BitConverter.GetBytes((short)(8000 * Math.Sin(i * 0.003) + rng.Next(-300, 300))).CopyTo(wav, i);
+        for (int i = 0; i < frames * channels; i++)
+        {
+            double v = 0.25 * Math.Sin(i * 0.003 / channels) + (rng.NextDouble() - 0.5) * 0.02;
+            var s = wav.AsSpan(44 + i * bytesPerSample, bytesPerSample);
+            switch (bits)
+            {
+                case 8: s[0] = (byte)Math.Clamp(128 + v * 127, 0, 255); break;
+                case 16: BitConverter.TryWriteBytes(s, (short)(v * 32767)); break;
+                case 24:
+                    int i24 = (int)(v * 8388607);
+                    s[0] = (byte)i24; s[1] = (byte)(i24 >> 8); s[2] = (byte)(i24 >> 16);
+                    break;
+                case 32 when tag == 3: BitConverter.TryWriteBytes(s, (float)v); break;
+                default: BitConverter.TryWriteBytes(s, (int)(v * int.MaxValue)); break;
+            }
+        }
         return wav;
     }
 }
