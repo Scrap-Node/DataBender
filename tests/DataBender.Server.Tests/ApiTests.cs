@@ -359,6 +359,42 @@ public sealed class ApiTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Delete_RightAfterAReset_LeavesNothingOnDisk()
+    {
+        // le retour à l'original supprime ses fichiers en tâche de fond (DataGlitchCore 0.7.1) :
+        // fermer la session juste après doit les attendre avant de supprimer le dossier
+        var file = await UploadAsync(Wav(seconds: 2));
+        for (int i = 0; i < 3; i++) await PassAsync(file.Id, density: 0.5);
+        string directory = _app.Services.GetRequiredService<SessionStore>().Get(file.Id)!.Directory!;
+        Assert.True((await StepAsync(file.Id, "reset")).Changed);
+
+        Assert.Equal(HttpStatusCode.NoContent, (await _client.DeleteAsync($"/api/files/{file.Id}")).StatusCode);
+        Assert.False(Directory.Exists(directory));
+    }
+
+    [Fact]
+    public async Task ConcurrentRequests_AreSerialized_WithoutAWriteConflict()
+    {
+        // le cœur refuse deux écritures concurrentes (InvalidOperationException) : toutes passent par le verrou de la session
+        var file = await UploadAsync(Wav(seconds: 2));
+        var requests = new List<Task<HttpResponseMessage>>();
+        for (int i = 0; i < 6; i++)
+        {
+            var pass = new PassRequest(
+                DataGlitchCore.Core.DestructionOperator.Xor, 0.3, BlockSize: 64, XorMask: 0xFF, FixedValue: 0xFF,
+                BitRotate: 1, MaxShiftBlocks: 8, Seed: i, ProtectHeader: true, RegionStart: 0, RegionEnd: 1,
+                BandLowHz: 20, BandHighHz: i % 2 == 0 ? 4000 : 2000, PreRollSeconds: 0.5);
+            requests.Add(_client.PostAsJsonAsync($"/api/files/{file.Id}/passes", pass, Json));
+            requests.Add(_client.PostAsync($"/api/files/{file.Id}/{(i % 3 == 2 ? "reset" : i % 2 == 0 ? "undo" : "redo")}", null));
+            requests.Add(_client.GetAsync($"/api/files/{file.Id}/view?start=0&end=1"));
+            requests.Add(_client.GetAsync($"/api/files/{file.Id}/export"));
+        }
+
+        foreach (var response in await Task.WhenAll(requests))
+            Assert.True(response.IsSuccessStatusCode, $"{response.RequestMessage!.RequestUri} : {(int)response.StatusCode} {await response.Content.ReadAsStringAsync()}");
+    }
+
+    [Fact]
     public async Task Audio_RefusesAnUnknownTrack()
     {
         var file = await UploadAsync(Wav(seconds: 1));
