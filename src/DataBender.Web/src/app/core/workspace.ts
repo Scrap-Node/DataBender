@@ -12,6 +12,7 @@ import {
 } from './api';
 import { SLIDER_MAX, sliderToHz } from './frequency-scale';
 import { formatBytes, formatSeconds } from './format';
+import { canReset, passesInForce } from './history';
 import { Player, type Track } from './player';
 import { ViewWindow } from './view-window';
 
@@ -79,6 +80,10 @@ export class Workspace {
   readonly nyquist = computed(() => this.file()?.nyquist ?? 22050);
   readonly bandIsFull = computed(() => this.bandLow() === 0 && this.bandHigh() === SLIDER_MAX);
   readonly totalSeconds = computed(() => this.file()?.durationSeconds ?? 0);
+  /** Revenir à l'original efface des passes : annulables, ou fusionnées et toujours appliquées. */
+  readonly canReset = computed(() => canReset(this.history()));
+  /** Les passes en vigueur, fusionnées comprises. */
+  readonly passCount = computed(() => passesInForce(this.history()));
 
   private viewInFlight = false;
   private viewPending = false;
@@ -117,6 +122,7 @@ export class Workspace {
       const info = await this.api.upload(file, this.maxMb());
       if (previous) void this.api.remove(previous.id);
       this.player.reset();
+      this.player.duration = info.durationSeconds;
       this.file.set(info);
       this.history.set(info.history);
       this.region.set({ start: 0, end: 1 });
@@ -236,6 +242,8 @@ export class Workspace {
         bandHighHz: sliderToHz(high, nyquist),
         preRollSeconds: this.preRollTenths() / 10,
       });
+      // un autre fichier a été chargé pendant la passe : ce résultat n'est pas le sien
+      if (this.file()?.id !== file.id) return;
       this.history.set(result.history);
       if (!result.applied) {
         this.status.set('Aucun bloc touché : augmente la densité ou élargis la zone.');
@@ -256,12 +264,13 @@ export class Workspace {
       }
       this.status.set(status);
       await this.refreshView();
+      if (this.file()?.id !== file.id) return;
 
       // posée tout de suite, la piste détruite se bascule au clic droit sans attendre :
       // le lecteur n'en lit que l'en-tête, quelle que soit la taille du fichier
       this.preload('dest');
     } catch (e) {
-      this.status.set(message(e));
+      if (this.file()?.id === file.id) this.status.set(message(e));
     } finally {
       this.busy.set(false);
     }
@@ -319,13 +328,15 @@ export class Workspace {
     this.busy.set(true);
     try {
       const result = await this.api.step(file.id, step);
+      // un autre fichier a été chargé entre-temps : ce résultat n'est pas le sien
+      if (this.file()?.id !== file.id) return;
       this.history.set(result.history);
       if (!result.changed) return;
       this.status.set(done);
       this.player.invalidate('dest');
       await this.refreshView();
     } catch (e) {
-      this.status.set(message(e));
+      if (this.file()?.id === file.id) this.status.set(message(e));
     } finally {
       this.busy.set(false);
     }

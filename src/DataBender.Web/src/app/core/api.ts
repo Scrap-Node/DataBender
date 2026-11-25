@@ -24,6 +24,11 @@ export interface History {
   changedPct: number;
   /** Avance à chaque changement de l'état courant. */
   version: number;
+  /**
+   * Passes fusionnées au-delà de 20 : toujours appliquées, elles ne
+   * s'annulent plus une à une, mais le retour à l'original les efface.
+   */
+  mergedPasses: number;
 }
 
 export interface FileInfo {

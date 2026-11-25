@@ -85,9 +85,10 @@ internal static class Program
             window.SetIconFile(icon);
 
         // Bloque jusqu'à la fermeture de la fenêtre par l'utilisateur, puis on
-        // arrête proprement Kestrel avant de quitter le process.
+        // arrête proprement Kestrel et on libère l'hôte avant de quitter le
+        // process : sans ça, le dossier de travail des sessions restait.
         window.WaitForClose();
 
-        app.StopAsync().GetAwaiter().GetResult();
+        app.StopAndDispose();
     }
 }

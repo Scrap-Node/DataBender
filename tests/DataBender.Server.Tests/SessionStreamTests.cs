@@ -1,5 +1,7 @@
 using DataBender.Core;
 using DataGlitchCore.Core;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace DataBender.Server.Tests;
 
@@ -35,6 +37,41 @@ public sealed class SessionStreamTests
 
         session.Gate.Release();
         Assert.Equal(8, await read);
+    }
+
+    [Fact]
+    public void Stream_StopsCleanlyOnceTheFileIsForgotten()
+    {
+        var session = NewSession(new byte[64]);
+        using var stream = new SessionStream(session, session.Buffer.Original, version: null);
+        Assert.True(session.Enter());
+        session.CloseLocked();
+        session.Exit();
+
+        // pas de lecture dans un buffer lâché : l'écoute s'interrompt
+        var error = Assert.Throws<IOException>(() => stream.Read(new byte[8], 0, 8));
+        Assert.Contains("plus chargé", error.Message);
+    }
+
+    [Fact]
+    public async Task Audio_OfAFileForgottenBeforeTheFirstRead_Is404()
+    {
+        // le fichier est oublié entre la prise de version et la première lecture du flux
+        var session = NewSession(new byte[64]);
+        var stream = new SessionStream(session, session.Buffer.Original, version: null);
+        Assert.True(session.Enter());
+        session.CloseLocked();
+        session.Exit();
+
+        var context = new DefaultHttpContext
+        {
+            RequestServices = new ServiceCollection().AddLogging().AddProblemDetails().BuildServiceProvider(),
+        };
+        context.Response.Body = new MemoryStream();
+        var result = new DataBenderApi.AudioResult(Results.Stream(stream, "audio/wav", enableRangeProcessing: true), session);
+        await result.ExecuteAsync(context);
+
+        Assert.Equal(StatusCodes.Status404NotFound, context.Response.StatusCode);
     }
 
     [Fact]

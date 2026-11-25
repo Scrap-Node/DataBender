@@ -8,6 +8,7 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace DataBender.Server.Tests;
 
@@ -172,12 +173,15 @@ public sealed class ApiTests : IAsyncLifetime
         Assert.False(step.History.CanUndo);
         Assert.True(step.History.ChangedPct > 0);
         Assert.True(step.History.TotalChanged > 0);
+        // le front s'en sert pour garder « Revenir à l'original » actif et compter les passes en vigueur
+        Assert.Equal(1, step.History.MergedPasses);
 
         // le retour à l'original change bien les octets : l'audio en cache est périmé
         var reset = await StepAsync(file.Id, "reset");
         Assert.True(reset.Changed);
         Assert.True(reset.History.Version > step.History.Version);
         Assert.Equal(0, reset.History.ChangedPct);
+        Assert.Equal(0, reset.History.MergedPasses);
         Assert.False((await StepAsync(file.Id, "reset")).Changed);
     }
 
@@ -307,6 +311,38 @@ public sealed class ApiTests : IAsyncLifetime
         var response = await _client.PostAsync($"/api/files/{file.Id}/export/save", null);
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Contains("application", await DetailAsync(response));
+    }
+
+    [Fact]
+    public async Task Delete_DuringAPass_AnswersAtOnce_AndLeavesThePassItsFolder()
+    {
+        var file = await UploadAsync(Wav(seconds: 1));
+        var store = _app.Services.GetRequiredService<SessionStore>();
+        var session = store.Get(file.Id)!;
+        Assert.True(await session.EnterAsync()); // une passe longue tient le verrou
+
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var deleted = await _client.DeleteAsync($"/api/files/{file.Id}");
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"DELETE a attendu {watch.Elapsed}");
+        Assert.True(File.Exists(Path.Combine(session.Directory!, "source.wav"))); // la passe lit toujours sa copie
+
+        var view = await _client.GetAsync($"/api/files/{file.Id}/view");
+        Assert.Equal(HttpStatusCode.NotFound, view.StatusCode);
+
+        session.Exit();
+        for (int i = 0; i < 200 && Directory.Exists(session.Directory); i++) await Task.Delay(10);
+        Assert.False(Directory.Exists(session.Directory));
+    }
+
+    [Fact]
+    public async Task Upload_RefusesAWavWithoutSampleRate()
+    {
+        var wav = Wav(seconds: 1);
+        BinaryPrimitives.WriteInt32LittleEndian(wav.AsSpan(24), 0);
+        var response = await PostFileAsync(wav, "sans-frequence.wav");
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("WAV PCM", await DetailAsync(response));
     }
 
     [Fact]

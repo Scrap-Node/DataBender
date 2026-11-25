@@ -34,6 +34,19 @@ public static class DataBenderServer
         return builder;
     }
 
+    /// <summary>
+    /// Arrête l'hôte, puis le libère. Arrêter ne suffit pas : c'est en
+    /// libérant l'hôte que ses services le sont, dont le store des sessions,
+    /// qui supprime alors son dossier de travail (copies des WAV, segments).
+    /// <c>app.Run()</c> le fait de lui-même ; la fenêtre native, qui démarre
+    /// et arrête l'hôte à la main, passe par ici.
+    /// </summary>
+    public static void StopAndDispose(this WebApplication app)
+    {
+        app.StopAsync().GetAwaiter().GetResult();
+        app.DisposeAsync().AsTask().GetAwaiter().GetResult();
+    }
+
     /// <summary>Front à la racine, API sous <c>/api</c>.</summary>
     public static WebApplication MapDataBender(this WebApplication app)
     {
