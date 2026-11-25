@@ -242,6 +242,8 @@ export class Workspace {
         bandHighHz: sliderToHz(high, nyquist),
         preRollSeconds: this.preRollTenths() / 10,
       });
+      // un autre fichier a été chargé pendant la passe : ce résultat n'est pas le sien
+      if (this.file()?.id !== file.id) return;
       this.history.set(result.history);
       if (!result.applied) {
         this.status.set('Aucun bloc touché : augmente la densité ou élargis la zone.');
@@ -262,12 +264,13 @@ export class Workspace {
       }
       this.status.set(status);
       await this.refreshView();
+      if (this.file()?.id !== file.id) return;
 
       // posée tout de suite, la piste détruite se bascule au clic droit sans attendre :
       // le lecteur n'en lit que l'en-tête, quelle que soit la taille du fichier
       this.preload('dest');
     } catch (e) {
-      this.status.set(message(e));
+      if (this.file()?.id === file.id) this.status.set(message(e));
     } finally {
       this.busy.set(false);
     }
@@ -325,13 +328,15 @@ export class Workspace {
     this.busy.set(true);
     try {
       const result = await this.api.step(file.id, step);
+      // un autre fichier a été chargé entre-temps : ce résultat n'est pas le sien
+      if (this.file()?.id !== file.id) return;
       this.history.set(result.history);
       if (!result.changed) return;
       this.status.set(done);
       this.player.invalidate('dest');
       await this.refreshView();
     } catch (e) {
-      this.status.set(message(e));
+      if (this.file()?.id === file.id) this.status.set(message(e));
     } finally {
       this.busy.set(false);
     }
