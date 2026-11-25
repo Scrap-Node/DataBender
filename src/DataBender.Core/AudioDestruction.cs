@@ -45,9 +45,25 @@ public static class AudioDestruction
         return confined;
     }
 
-    // Traité par tranches : les tableaux de float du filtre coûtent 8 octets par
-    // échantillon, et une tranche ne tient en mémoire que sa part du signal.
-    private const int ChunkFrames = 1 << 19;
+    /// <summary>
+    /// Comment filtrer : la taille d'une tranche, combien de fils, et la mémoire
+    /// qu'on s'autorise à prendre à la fois.
+    /// </summary>
+    /// <param name="ChunkFrames">Frames d'une tranche ; un multiple du pas du filtre (256), pour que la grille ne bouge pas.</param>
+    /// <param name="MaxWorkers">Fils de calcul au plus.</param>
+    /// <param name="BudgetBytes">Mémoire de travail au plus : les tranches en vol et les tableaux de chaque fil.</param>
+    internal sealed record ConfineOptions(int ChunkFrames, int MaxWorkers, long BudgetBytes)
+    {
+        // Traité par tranches : les tableaux de float du filtre coûtent 8 octets par
+        // échantillon, et une tranche ne tient en mémoire que sa part du signal.
+        public static readonly ConfineOptions Default = new(1 << 19, Math.Clamp(Environment.ProcessorCount, 1, 4), 64L << 20);
+    }
+
+    /// <summary>Ce que le filtrage a fait : combien de tranches à la fois, combien de fils, et des fenêtres du filtre.</summary>
+    internal sealed record ConfineStats(int ChunksInFlight, int Workers, long WindowsSkipped, long WindowsFiltered);
+
+    private static DestructionBatch? ConfineToBand(FileBuffer buffer, WavFormat wav, DestructionBatch raw, BandSelection band) =>
+        ConfineToBand(buffer, wav, raw, band, ConfineOptions.Default, out _);
 
     /// <summary>
     /// Ne garde de la destruction que ce qui tombe dans la bande choisie.
@@ -62,11 +78,22 @@ public static class AudioDestruction
     /// tranche) ne dépend que de <c>base</c> et de <c>dest</c> : l'ordre des
     /// boucles ne change rien aux octets, et la grille non plus, ancrée comme
     /// avant sur le début de l'étendue et alignée sur les frames.
+    ///
+    /// C'est ce qui permet de filtrer en parallèle : plusieurs tranches sont
+    /// lues à la suite, leurs couples (canal, tranche) filtrés sur plusieurs
+    /// fils, puis écrites dans l'ordre. Mêmes octets, quel que soit le nombre
+    /// de fils. Le nombre de tranches en vol et de fils suit un budget mémoire :
+    /// une tranche de WAV 16 canaux 32 bits pèse à elle seule plus de 100 Mio,
+    /// et se filtre alors seule, sur un fil, comme avant.
     /// </summary>
     /// <returns>La passe confinée, ou null si la passe brute reste telle quelle.</returns>
-    private static DestructionBatch? ConfineToBand(FileBuffer buffer, WavFormat wav, DestructionBatch raw, BandSelection band)
+    internal static DestructionBatch? ConfineToBand(FileBuffer buffer, WavFormat wav, DestructionBatch raw, BandSelection band,
+                                                    ConfineOptions options, out ConfineStats stats)
     {
+        stats = new ConfineStats(0, 0, 0, 0);
         if (raw.EditCount == 0) return null;
+        if (options.ChunkFrames <= 0 || options.ChunkFrames % 256 != 0)
+            throw new ArgumentOutOfRangeException(nameof(options), "Une tranche fait un multiple de 256 frames, le pas du filtre.");
 
         int frameSize = PcmCodec.FrameSize(wav);
         int bytesPerSample = PcmCodec.BytesPerSample(wav);
@@ -98,62 +125,132 @@ public static class AudioDestruction
         double highHz = Math.Clamp(double.IsInfinity(band.HighHz) ? nyquist : band.HighHz, lowHz, nyquist);
         int margin = BandFilter.FftSize;
         float halfStep = PcmCodec.HalfStep(wav);
+        int chunkFrames = options.ChunkFrames;
+        long chunkCount = (frames + chunkFrames - 1) / chunkFrames;
+
+        // Mémoire : une tranche en vol tient son avant, son après et son intérieur
+        // filtré ; un fil, la dégradation d'un canal et les deux accumulateurs du filtre.
+        int windowFrames = (int)Math.Min(chunkFrames + 2L * margin, frames);
+        long chunkBytes = 2L * windowFrames * frameSize + (long)Math.Min(chunkFrames, frames) * frameSize;
+        long workerBytes = 3L * windowFrames * sizeof(float);
+        int inFlight = (int)Math.Clamp(options.MaxWorkers, 1, chunkCount);
+        int workers = Math.Min(options.MaxWorkers, inFlight * channels);
+        while (inFlight > 1 && inFlight * chunkBytes + workers * workerBytes > options.BudgetBytes)
+        {
+            inFlight--;
+            workers = Math.Min(options.MaxWorkers, inFlight * channels);
+        }
+        while (workers > 1 && inFlight * chunkBytes + workers * workerBytes > options.BudgetBytes) workers--;
+        workers = Math.Max(1, workers);
+
+        var slots = new Chunk[inFlight];
+        for (int i = 0; i < inFlight; i++) slots[i] = new Chunk(windowFrames * frameSize, (int)Math.Min(chunkFrames, frames) * frameSize);
+        var scratches = new System.Collections.Concurrent.ConcurrentBag<Worker>();
+        var all = new List<Worker>();
+        for (int i = 0; i < workers; i++)
+        {
+            var w = new Worker(windowFrames);
+            scratches.Add(w);
+            all.Add(w);
+        }
 
         var before = raw.Before;
         var after = raw.After;
-        int windowFrames = ChunkFrames + 2 * margin;
-        var baseBytes = new byte[windowFrames * frameSize];   // l'état avant la passe
-        var destBytes = new byte[windowFrames * frameSize];   // la destruction brute
-        var outBytes = new byte[ChunkFrames * frameSize];     // l'intérieur filtré
-
         using var builder = buffer.BeginPass();
-        for (long chunk = 0; chunk < frames; chunk += ChunkFrames)
+        for (long first = 0; first < chunkCount; first += inFlight)
         {
-            long lo = Math.Max(0, chunk - margin);
-            long hi = Math.Min(frames, chunk + ChunkFrames + margin);
-            long writeEnd = Math.Min(frames, chunk + ChunkFrames);
-            int windowLength = (int)((hi - lo) * frameSize);
-            before.Read(spanStart + lo * frameSize, baseBytes.AsSpan(0, windowLength));
-            after.Read(spanStart + lo * frameSize, destBytes.AsSpan(0, windowLength));
+            int count = (int)Math.Min(inFlight, chunkCount - first);
 
-            int inner = (int)((chunk - lo) * frameSize);
-            int innerLength = (int)((writeEnd - chunk) * frameSize);
-            var outInterior = outBytes.AsSpan(0, innerLength);
-            baseBytes.AsSpan(inner, innerLength).CopyTo(outInterior);
-
-            for (int ch = 0; ch < channels; ch++)
+            // les lectures, dans l'ordre, sur ce fil : une erreur d'entrée-sortie remonte telle quelle
+            for (int j = 0; j < count; j++)
             {
-                // de la longueur exacte de la fenêtre : le filtre en tire sa grille
-                var delta = new float[hi - lo];
-                for (long f = lo; f < hi; f++)
+                var c = slots[j];
+                c.Start = (first + j) * chunkFrames;
+                c.Lo = Math.Max(0, c.Start - margin);
+                c.Hi = Math.Min(frames, c.Start + chunkFrames + margin);
+                c.WriteEnd = Math.Min(frames, c.Start + chunkFrames);
+                int windowLength = (int)((c.Hi - c.Lo) * frameSize);
+                before.Read(spanStart + c.Lo * frameSize, c.Base.AsSpan(0, windowLength));
+                after.Read(spanStart + c.Lo * frameSize, c.Dest.AsSpan(0, windowLength));
+                c.Inner = (int)((c.Start - c.Lo) * frameSize);
+                c.InnerLength = (int)((c.WriteEnd - c.Start) * frameSize);
+                c.Base.AsSpan(c.Inner, c.InnerLength).CopyTo(c.Out);
+            }
+
+            // chaque couple (tranche, canal) ne touche qu'à ses octets de l'intérieur
+            void Filter(int item)
+            {
+                var c = slots[item / channels];
+                int ch = item % channels;
+                if (!scratches.TryTake(out var w)) throw new InvalidOperationException("Plus de fils que de tableaux de travail.");
+                try
                 {
-                    int off = (int)((f - lo) * frameSize) + ch * bytesPerSample;
-                    float b = PcmCodec.Read(baseBytes.AsSpan(off, bytesPerSample), wav);
-                    float x = PcmCodec.Read(destBytes.AsSpan(off, bytesPerSample), wav);
-                    delta[f - lo] = x - b;
+                    // de la longueur exacte de la fenêtre : le filtre en tire sa grille
+                    int n = (int)(c.Hi - c.Lo);
+                    var delta = w.Delta;
+                    for (int f = 0; f < n; f++)
+                    {
+                        int off = f * frameSize + ch * bytesPerSample;
+                        float b = PcmCodec.Read(c.Base.AsSpan(off, bytesPerSample), wav);
+                        float x = PcmCodec.Read(c.Dest.AsSpan(off, bytesPerSample), wav);
+                        delta[f] = x - b;
+                    }
+
+                    BandFilter.ConfineToBand(delta, n, wav.SampleRate, lowHz, highHz, w.Filter);
+
+                    // n'écrire que l'intérieur : les bords servent d'amorce au filtre
+                    for (long f = c.Start; f < c.WriteEnd; f++)
+                    {
+                        // Sous le demi-pas, l'entier ne bougerait pas : on garde l'octet
+                        // d'origine. Loin des blocs détruits, le delta filtré vaut
+                        // exactement 0 — le réécrire quand même faisait passer chaque
+                        // échantillon par l'arrondi du float, et la diff s'allumait
+                        // sur toute l'étendue de la passe.
+                        float dv = delta[(int)(f - c.Lo)];
+                        if (dv == 0f || MathF.Abs(dv) < halfStep) continue;
+                        int off = (int)((f - c.Lo) * frameSize) + ch * bytesPerSample;
+                        float b = PcmCodec.Read(c.Base.AsSpan(off, bytesPerSample), wav);
+                        PcmCodec.Write(c.Out.AsSpan((int)((f - c.Start) * frameSize) + ch * bytesPerSample, bytesPerSample), wav, b + dv);
+                    }
                 }
-
-                BandFilter.ConfineToBand(delta, wav.SampleRate, lowHz, highHz);
-
-                // n'écrire que l'intérieur : les bords servent d'amorce au filtre
-                for (long f = chunk; f < writeEnd; f++)
+                finally
                 {
-                    // Sous le demi-pas, l'entier ne bougerait pas : on garde l'octet
-                    // d'origine. Loin des blocs détruits, le delta filtré vaut
-                    // exactement 0 — le réécrire quand même faisait passer chaque
-                    // échantillon par l'arrondi du float, et la diff s'allumait
-                    // sur toute l'étendue de la passe.
-                    float dv = delta[(int)(f - lo)];
-                    if (dv == 0f || MathF.Abs(dv) < halfStep) continue;
-                    int off = (int)((f - lo) * frameSize) + ch * bytesPerSample;
-                    float b = PcmCodec.Read(baseBytes.AsSpan(off, bytesPerSample), wav);
-                    PcmCodec.Write(outInterior.Slice((int)((f - chunk) * frameSize) + ch * bytesPerSample, bytesPerSample), wav, b + dv);
+                    scratches.Add(w);
                 }
             }
 
+            int items = count * channels;
+            if (workers == 1)
+                for (int i = 0; i < items; i++) Filter(i);
+            else
+                Parallel.For(0, items, new ParallelOptions { MaxDegreeOfParallelism = workers }, Filter);
+
             // découpé en plages réellement modifiées, comme l'ancien ToRuns sur toute l'étendue
-            builder.WriteDiff(spanStart + chunk * frameSize, baseBytes.AsSpan(inner, innerLength), outInterior);
+            for (int j = 0; j < count; j++)
+            {
+                var c = slots[j];
+                builder.WriteDiff(spanStart + c.Start * frameSize, c.Base.AsSpan(c.Inner, c.InnerLength), c.Out.AsSpan(0, c.InnerLength));
+            }
         }
+
+        stats = new ConfineStats(inFlight, workers, all.Sum(w => w.Filter.Skipped), all.Sum(w => w.Filter.Filtered));
         return builder.Build(raw.Label);
+    }
+
+    /// <summary>Une tranche en vol : l'état avant la passe, la destruction brute, l'intérieur filtré.</summary>
+    private sealed class Chunk(int windowBytes, int innerBytes)
+    {
+        public readonly byte[] Base = new byte[windowBytes];
+        public readonly byte[] Dest = new byte[windowBytes];
+        public readonly byte[] Out = new byte[innerBytes];
+        public long Start, Lo, Hi, WriteEnd;
+        public int Inner, InnerLength;
+    }
+
+    /// <summary>Les tableaux d'un fil : la dégradation d'un canal, et ceux du filtre.</summary>
+    private sealed class Worker(int windowFrames)
+    {
+        public readonly float[] Delta = new float[windowFrames];
+        public readonly BandFilter.Scratch Filter = new();
     }
 }

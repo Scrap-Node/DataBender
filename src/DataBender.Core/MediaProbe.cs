@@ -151,7 +151,8 @@ public static class MediaProbe
             pos = body + (long)size + (size & 1); // chunks alignés sur 2 octets
         }
 
-        if (dataOffset < 0 || channels <= 0) return false;
+        // sans fréquence d'échantillonnage, ni durée, ni écoute, ni spectre : ce n'est pas un WAV lisible
+        if (dataOffset < 0 || channels <= 0 || sampleRate <= 0) return false;
         // PCM entier 8/16/24/32 ou flottant 32 : le reste (µ-law, A-law,
         // ADPCM…) serait lu comme du PCM et donnerait une forme d'onde fausse
         bool pcm = format == FormatPcm && bits is 8 or 16 or 24 or 32;

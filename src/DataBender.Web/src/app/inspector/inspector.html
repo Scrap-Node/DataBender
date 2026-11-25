@@ -198,7 +198,7 @@
       <button
         scrap-icon-button
         label="Revenir à l'original"
-        [disabled]="!history.canUndo || ws.busy()"
+        [disabled]="!ws.canReset() || ws.busy()"
         (click)="ws.resetAll()"
       >
         <scrap-icon name="restore" />

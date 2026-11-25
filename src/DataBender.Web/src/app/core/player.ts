@@ -36,6 +36,21 @@ export class Player {
   /** Une piste n'a pas pu être lue (en-tête audio détruit, fichier indécodable). */
   onUnreadable?: (track: Track) => void;
 
+  /**
+   * Durée du signal, en secondes, telle que l'API la mesure. Les positions
+   * se convertissent avec elle et non avec la durée que le navigateur lit
+   * dans l'en-tête : un WAV tronqué au chargement garde l'en-tête du fichier
+   * entier, et un flottant y annonce, par son chunk `fact`, toute la durée
+   * d'origine. À 0, on retombe sur la durée de l'élément.
+   *
+   * Elle vaut pour l'original, et pour le détruit tant que le navigateur lui
+   * trouve la même durée qu'à l'original : son en-tête dit la même chose.
+   * Une passe sans en-tête protégé peut changer fréquence, débit ou taille ;
+   * le navigateur lit alors le détruit à une autre échelle, et c'est la
+   * sienne qui place la lecture sur cette piste.
+   */
+  duration = 0;
+
   private readonly tracks = new Map<Track, Loaded>();
   private raf = 0;
 
@@ -83,7 +98,7 @@ export class Player {
     // filet pour la boucle : requestAnimationFrame est suspendu en arrière-plan,
     // timeupdate continue d'arriver
     el.addEventListener('timeupdate', () => {
-      if (!el.paused) this.checkLoop(el);
+      if (!el.paused) this.checkLoop(track, el);
     });
     this.tracks.set(track, { url, el });
     this.applyPosition();
@@ -145,6 +160,7 @@ export class Player {
   /** Nouveau fichier : tout repart de zéro. */
   reset(): void {
     for (const track of [...this.tracks.keys()]) this.invalidate(track);
+    this.duration = 0;
     this.position.set(0);
     this.loop.set(null);
     this.active.set('orig');
@@ -186,11 +202,28 @@ export class Player {
     return !!loaded && !loaded.el.paused && !loaded.el.error;
   }
 
+  /**
+   * La durée qui convertit positions et secondes sur une piste : celle de
+   * l'API, sauf pour un détruit dont l'en-tête dit autre chose que celui de
+   * l'original (voir {@link duration}) ; sans durée de l'API, celle de l'élément.
+   */
+  private total(track: Track, el: HTMLAudioElement): number {
+    if (this.duration <= 0) return el.duration;
+    if (track === 'dest') {
+      const original = this.tracks.get('orig')?.el.duration;
+      const known = (d: number | undefined): d is number => !!d && d > 0 && Number.isFinite(d);
+      if (known(original) && known(el.duration) && Math.abs(el.duration - original) > 1e-3)
+        return el.duration;
+    }
+    return this.duration;
+  }
+
   private applyPosition(): void {
-    for (const { el } of this.tracks.values()) {
+    for (const [track, { el }] of this.tracks) {
+      // durée lue : l'en-tête est chargé, on peut se placer
       if (el.duration > 0 && Number.isFinite(el.duration)) {
         try {
-          el.currentTime = this.position() * el.duration;
+          el.currentTime = this.position() * this.total(track, el);
         } catch {
           // pas encore prêt : loadedmetadata réappliquera la position
         }
@@ -199,27 +232,27 @@ export class Player {
   }
 
   /** Ramène la lecture au début de la boucle dès que sa fin est franchie. */
-  private checkLoop(el: HTMLAudioElement): void {
+  private checkLoop(track: Track, el: HTMLAudioElement): void {
     const loop = this.loop();
-    if (!loop || !el.duration) return;
-    if (el.currentTime / el.duration < loop.end) return;
+    const total = this.total(track, el);
+    if (!loop || !total || !Number.isFinite(total)) return;
+    if (el.currentTime / total < loop.end) return;
     this.position.set(loop.start);
-    el.currentTime = loop.start * el.duration;
+    el.currentTime = loop.start * total;
   }
 
   /** La piste qui joue pilote la position, à chaque image. */
   private startClock(): void {
     if (this.raf) return;
     const tick = () => {
-      const el = [...this.tracks.values()]
-        .map((t) => t.el)
-        .find((e) => !e.paused && e.duration > 0);
-      if (!el) {
+      const playing = [...this.tracks].find(([, t]) => !t.el.paused && t.el.duration > 0);
+      if (!playing) {
         this.raf = 0;
         return;
       }
-      this.position.set(el.currentTime / el.duration);
-      this.checkLoop(el);
+      const [track, { el }] = playing;
+      this.position.set(clamp01(el.currentTime / this.total(track, el)));
+      this.checkLoop(track, el);
       this.raf = requestAnimationFrame(tick);
     };
     this.raf = requestAnimationFrame(tick);

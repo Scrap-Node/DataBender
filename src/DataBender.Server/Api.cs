@@ -140,7 +140,7 @@ internal static class DataBenderApi
         if (store.Get(id) is not { } s) return Gone();
         var view = new ViewWindow(start ?? 0, end ?? 1);
 
-        await s.Gate.WaitAsync(ct);
+        if (!await s.EnterAsync(ct)) return Gone();
         try
         {
             var r = ViewRender.Render(s.Buffer, s.Journal, s.Wav, view, Buckets, SpectroColumns, SpectroRows, s.Originals, ct);
@@ -154,7 +154,7 @@ internal static class DataBenderApi
         }
         finally
         {
-            s.Gate.Release();
+            s.Exit();
         }
     }
 
@@ -164,7 +164,7 @@ internal static class DataBenderApi
     {
         if (store.Get(id) is not { } s) return Gone();
 
-        await s.Gate.WaitAsync(ct);
+        if (!await s.EnterAsync(ct)) return Gone();
         try
         {
             var options = new DestructionOptions
@@ -236,7 +236,7 @@ internal static class DataBenderApi
         }
         finally
         {
-            s.Gate.Release();
+            s.Exit();
         }
     }
 
@@ -268,7 +268,7 @@ internal static class DataBenderApi
     {
         if (store.Get(id) is not { } s) return Gone();
 
-        await s.Gate.WaitAsync(ct);
+        if (!await s.EnterAsync(ct)) return Gone();
         try
         {
             string? label = step(s);
@@ -277,7 +277,7 @@ internal static class DataBenderApi
         }
         finally
         {
-            s.Gate.Release();
+            s.Exit();
         }
     }
 
@@ -292,7 +292,7 @@ internal static class DataBenderApi
         long changed = s.Journal.ChangedBytes(w.DataOffset, w.DataLength);
         // même calcul qu'avant, en simple précision, pour afficher le même pourcentage
         double pct = w.DataLength > 0 ? (float)changed / w.DataLength * 100.0 : 0;
-        return new HistoryDto(s.Journal.History.Count, s.Journal.CanUndo, s.Journal.CanRedo, s.TotalChanged, pct, s.Version);
+        return new HistoryDto(s.Journal.History.Count, s.Journal.CanUndo, s.Journal.CanRedo, s.TotalChanged, pct, s.Version, s.Journal.MergedPasses);
     }
 
     // ---------- écoute et export ----------
@@ -312,14 +312,14 @@ internal static class DataBenderApi
         if (kind is not ("original" or "current")) return Results.NotFound();
 
         int version;
-        await s.Gate.WaitAsync(ct);
+        if (!await s.EnterAsync(ct)) return Gone();
         try
         {
             version = s.Version;
         }
         finally
         {
-            s.Gate.Release();
+            s.Exit();
         }
 
         SessionStream stream;
@@ -337,7 +337,29 @@ internal static class DataBenderApi
         }
 
         response.Headers.CacheControl = "no-store";
-        return Results.Stream(stream, "audio/wav", entityTag: tag, enableRangeProcessing: true);
+        return new AudioResult(Results.Stream(stream, "audio/wav", entityTag: tag, enableRangeProcessing: true), s);
+    }
+
+    /// <summary>
+    /// Le flux de l'écoute, lu une fois le verrou rendu : si le fichier est
+    /// oublié entre-temps (DELETE, éviction), sa première lecture échoue. Tant
+    /// que la réponse n'a pas commencé, c'est un 404, comme ailleurs dans
+    /// l'API, et non une erreur 500 ; commencée, elle s'interrompt.
+    /// </summary>
+    internal sealed class AudioResult(IResult inner, Session session) : IResult
+    {
+        public async Task ExecuteAsync(HttpContext context)
+        {
+            try
+            {
+                await inner.ExecuteAsync(context);
+            }
+            catch (IOException) when (session.Closed && !context.Response.HasStarted)
+            {
+                context.Response.Clear();
+                await Gone().ExecuteAsync(context);
+            }
+        }
     }
 
     private static readonly SaveFileType WavType = new("Audio WAV", ".wav");
@@ -352,7 +374,7 @@ internal static class DataBenderApi
         if (store.Get(id) is not { } s) return Gone();
         if (!TryParseExport(format, out var kind)) return UnknownExport(format);
 
-        await s.Gate.WaitAsync(ct);
+        if (!await s.EnterAsync(ct)) return Gone();
         try
         {
             var disposition = new ContentDispositionHeaderValue("attachment");
@@ -366,7 +388,7 @@ internal static class DataBenderApi
         }
         finally
         {
-            s.Gate.Release();
+            s.Exit();
         }
     }
 
@@ -387,7 +409,7 @@ internal static class DataBenderApi
         if (chosen is null) return Results.Ok(new SavedDto(false, null, null));
         string path = WavType.Complete(chosen);
 
-        await s.Gate.WaitAsync(ct);
+        if (!await s.EnterAsync(ct)) return Gone();
         try
         {
             await ExportFile.WriteAsync(path, (stream, c) => WavExport.WriteAsync(s.Buffer, s.Wav, kind, stream, c), ct);
@@ -401,7 +423,7 @@ internal static class DataBenderApi
         }
         finally
         {
-            s.Gate.Release();
+            s.Exit();
         }
 
         return Results.Ok(new SavedDto(true, Path.GetFileName(path), path));

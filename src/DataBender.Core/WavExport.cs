@@ -130,8 +130,34 @@ public static class WavExport
         long total = header.Length + dataLength + (pad ? 1 : 0) + trailerLength + (padMissing ? 1 : 0);
         BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan(4), (uint)(total - 8));
         BinaryPrimitives.WriteUInt32LittleEndian(header.AsSpan((int)wav.DataOffset - 4), (uint)dataLength);
+        FixFactLength(header, (uint)(dataLength / blockAlign));
 
         return new Layout(header, dataLength, pad, tail, trailerLength, padMissing);
+    }
+
+    /// <summary>
+    /// Le chunk <c>fact</c>, qu'écrivent ffmpeg et les DAW pour le flottant,
+    /// donne le nombre de frames : celui du fichier d'origine, faux dans un
+    /// fichier tronqué au cap, et que des lecteurs prennent pour la durée.
+    /// Recalculé comme les tailles <c>RIFF</c> et <c>data</c> ; juste, il ne
+    /// change pas.
+    /// </summary>
+    private static void FixFactLength(Span<byte> header, uint frames)
+    {
+        // les chunks entre "WAVE" et "data", dont l'en-tête est une copie
+        int pos = 12;
+        while (pos + 8 <= header.Length - 8)
+        {
+            uint size = BinaryPrimitives.ReadUInt32LittleEndian(header.Slice(pos + 4, 4));
+            if (header.Slice(pos, 4).SequenceEqual("fact"u8) && size >= 4 && pos + 12 <= header.Length - 8)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(header.Slice(pos + 8, 4), frames);
+                return;
+            }
+            long next = pos + 8L + size + (size & 1);
+            if (next > header.Length - 8) return;
+            pos = (int)next;
+        }
     }
 
     /// <summary>
