@@ -129,32 +129,28 @@ internal static class DataBenderApi
 
     // ---------- rendu ----------
 
+    /// <summary>
+    /// Les rendus d'une fenêtre, lus d'un seul passage (<see cref="ViewRender"/>).
+    /// Une vue que le front abandonne (le zoom est allé plus loin) s'arrête
+    /// en route : elle ne tient plus le verrou pour rien.
+    /// </summary>
     private static async Task<IResult> ViewAsync(string id, double? start, double? end, SessionStore store, CancellationToken ct)
     {
+        if (start is double a && !double.IsFinite(a) || end is double b && !double.IsFinite(b)) return BadView();
         if (store.Get(id) is not { } s) return Gone();
         var view = new ViewWindow(start ?? 0, end ?? 1);
 
         if (!await s.EnterAsync(ct)) return Gone();
         try
         {
-            var w = s.Wav;
-            var original = Waveform.Extract(s.Buffer.Original, w, Buckets, view);
-            var current = Waveform.Extract(s.Buffer.Current, w, Buckets, view);
-            var spectro = Spectrogram.Compute(s.Buffer.Current, w, SpectroColumns, SpectroRows, view);
-
-            // diff limitée à la fenêtre visible, alignée sur les courbes ; au-delà
-            // de 4 Mio par colonne, le cœur la lit dans ses compteurs
-            long from = w.DataOffset + (long)(view.Start * w.DataLength);
-            long length = Math.Max(1, (long)(view.Span * w.DataLength));
-            var diff = DiffMap.Compute(s.Buffer, Buckets, from, length);
-
+            var r = ViewRender.Render(s.Buffer, s.Journal, s.Wav, view, Buckets, SpectroColumns, SpectroRows, s.Originals, ct);
             return Results.Ok(new ViewDto(
                 view.Start,
                 view.End,
-                new WaveDto(original.Min, original.Max),
-                new WaveDto(current.Min, current.Max),
-                diff,
-                new SpectroDto(spectro.Cells, spectro.Columns, spectro.Rows)));
+                new WaveDto(r.Original.Min, r.Original.Max),
+                new WaveDto(r.Current.Min, r.Current.Max),
+                r.Diff,
+                new SpectroDto(r.Spectro.Cells, r.Spectro.Columns, r.Spectro.Rows)));
         }
         finally
         {
@@ -474,6 +470,12 @@ internal static class DataBenderApi
             detail: "L'audio détruit a changé depuis : recharge le lecteur.",
             statusCode: StatusCodes.Status409Conflict,
             title: "Audio périmé");
+
+    private static IResult BadView() =>
+        Results.Problem(
+            detail: "La fenêtre demandée doit être bornée par deux nombres finis.",
+            statusCode: StatusCodes.Status400BadRequest,
+            title: "Vue refusée");
 
     private static IResult Gone() =>
         Results.Problem(

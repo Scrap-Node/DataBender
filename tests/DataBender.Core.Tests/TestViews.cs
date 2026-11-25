@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using DataGlitchCore.Core;
 
 namespace DataBender.Core.Tests;
@@ -38,4 +39,11 @@ internal static class TestPasses
             batch.After.Read(r.Start, now);
             return (r.Start, old, now);
         }).ToList();
+}
+
+/// <summary>Des flottants comparés bit à bit : -0 n'est pas +0, et un NaN n'égale que le même NaN.</summary>
+internal static class Bits
+{
+    public static bool Same(ReadOnlySpan<float> expected, ReadOnlySpan<float> actual) =>
+        MemoryMarshal.AsBytes(expected).SequenceEqual(MemoryMarshal.AsBytes(actual));
 }

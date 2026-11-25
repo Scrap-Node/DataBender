@@ -313,6 +313,19 @@ public sealed class ApiTests : IAsyncLifetime
         Assert.Contains("application", await DetailAsync(response));
     }
 
+    [Theory]
+    [InlineData("start=NaN&end=1")]
+    [InlineData("start=0&end=NaN")]
+    [InlineData("start=-Infinity&end=0.5")]
+    [InlineData("start=0&end=Infinity")]
+    public async Task View_RefusesBoundsThatAreNotFinite(string query)
+    {
+        var file = await UploadAsync(Wav(seconds: 1));
+        var response = await _client.GetAsync($"/api/files/{file.Id}/view?{query}");
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("finis", await DetailAsync(response));
+    }
+
     [Fact]
     public async Task Delete_DuringAPass_AnswersAtOnce_AndLeavesThePassItsFolder()
     {
