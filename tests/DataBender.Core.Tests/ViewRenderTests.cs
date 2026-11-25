@@ -108,7 +108,7 @@ public sealed class ViewRenderTests
                 AssertSame(ReferenceWaveform.Extract(current, fmt, Buckets, view), r.Current, "courant, " + where);
                 long from = fmt.DataOffset + (long)(view.Start * fmt.DataLength);
                 long length = Math.Max(1, (long)(view.Span * fmt.DataLength));
-                Assert.True(DiffMap.Compute(original, current, Buckets, (int)from, (int)length).AsSpan().SequenceEqual(r.Diff), "diff, " + where);
+                Assert.True(Bits.Same(DiffMap.Compute(original, current, Buckets, (int)from, (int)length), r.Diff), "diff, " + where);
                 Assert.True(ReferenceSpectrogram.Compute(current, fmt, Columns, Rows, view).Cells.AsSpan().SequenceEqual(r.Spectro.Cells), "spectrogramme, " + where);
             }
         }
@@ -116,8 +116,8 @@ public sealed class ViewRenderTests
 
     private static void AssertSame(WaveformData expected, WaveformData actual, string where)
     {
-        Assert.True(expected.Min.AsSpan().SequenceEqual(actual.Min), "min " + where);
-        Assert.True(expected.Max.AsSpan().SequenceEqual(actual.Max), "max " + where);
+        Assert.True(Bits.Same(expected.Min, actual.Min), "min " + where);
+        Assert.True(Bits.Same(expected.Max, actual.Max), "max " + where);
     }
 
     private static void Destroy(FileBuffer buffer, OperationJournal journal, WavHeader header, double from, double to, int seed)

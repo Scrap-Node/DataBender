@@ -179,7 +179,7 @@ public sealed class ReaderOracleTests
         AssertSame(ReferenceWaveform.Extract(current, wav, buckets, view), r.Current);
         long from = wav.DataOffset + (long)(view.Start * wav.DataLength);
         long length = Math.Max(1, (long)(view.Span * wav.DataLength));
-        Assert.Equal(DiffMap.Compute(original, current, buckets, (int)from, (int)length), r.Diff);
+        Assert.True(Bits.Same(DiffMap.Compute(original, current, buckets, (int)from, (int)length), r.Diff), "diff");
         Assert.Equal(ReferenceSpectrogram.Compute(current, wav, columns, rows, view).Cells, r.Spectro.Cells);
     }
 
@@ -192,8 +192,8 @@ public sealed class ReaderOracleTests
 
     private static void AssertSame(WaveformData expected, WaveformData actual)
     {
-        Assert.Equal(expected.Min, actual.Min);
-        Assert.Equal(expected.Max, actual.Max);
+        Assert.True(Bits.Same(expected.Min, actual.Min), "min");
+        Assert.True(Bits.Same(expected.Max, actual.Max), "max");
     }
 }
 
